@@ -2,17 +2,23 @@ import type { Session } from '@supabase/supabase-js';
 import { create } from 'zustand';
 
 import { supabase } from '@/lib/supabase';
-import type { Profile, UserRole } from '@/types/models';
+import { fetchMyPharmacy } from '@/services/pharmacy';
+import type { Pharmacy, Profile, UserRole } from '@/types/models';
 
 interface AuthState {
   session: Session | null;
   profile: Profile | null;
+  // The signed-in pharmacy user's own pharmacy row; null for other roles or before registering.
+  pharmacy: Pharmacy | null;
   initialized: boolean;
   // Development builds only: browse a role's screens without signing in.
   previewRole: UserRole | null;
   setPreviewRole: (role: UserRole | null) => void;
-  setAuth: (session: Session | null, profile: Profile | null) => void;
+  setAuth: (session: Session | null, profile: Profile | null, pharmacy: Pharmacy | null) => void;
+  setProfile: (profile: Profile) => void;
+  setPharmacy: (pharmacy: Pharmacy | null) => void;
   refreshProfile: () => Promise<void>;
+  refreshPharmacy: () => Promise<void>;
   signOut: () => Promise<void>;
 }
 
@@ -46,17 +52,34 @@ async function loadProfile(session: Session): Promise<Profile> {
   return data;
 }
 
+async function loadPharmacy(profile: Profile): Promise<Pharmacy | null> {
+  if (profile.role !== 'pharmacy') return null;
+  try {
+    return await fetchMyPharmacy(profile.id);
+  } catch {
+    return null;
+  }
+}
+
 export const useAuthStore = create<AuthState>((set, get) => ({
   session: null,
   profile: null,
+  pharmacy: null,
   initialized: false,
   previewRole: null,
   setPreviewRole: (role) => set({ previewRole: __DEV__ ? role : null }),
-  setAuth: (session, profile) => set({ session, profile, initialized: true }),
+  setAuth: (session, profile, pharmacy) => set({ session, profile, pharmacy, initialized: true }),
+  setProfile: (profile) => set({ profile }),
+  setPharmacy: (pharmacy) => set({ pharmacy }),
   refreshProfile: async () => {
     const { session } = get();
     if (!session) return;
     set({ profile: await loadProfile(session) });
+  },
+  refreshPharmacy: async () => {
+    const { profile } = get();
+    if (!profile || profile.role !== 'pharmacy') return;
+    set({ pharmacy: await fetchMyPharmacy(profile.id) });
   },
   signOut: async () => {
     set({ previewRole: null });
@@ -70,7 +93,8 @@ export function useEffectiveRole(): UserRole | null {
 
 async function applySession(session: Session | null) {
   const profile = session ? await loadProfile(session) : null;
-  useAuthStore.getState().setAuth(session, profile);
+  const pharmacy = profile ? await loadPharmacy(profile) : null;
+  useAuthStore.getState().setAuth(session, profile, pharmacy);
 }
 
 export function startAuthListener(): () => void {
@@ -78,7 +102,7 @@ export function startAuthListener(): () => void {
 
   const { data } = supabase.auth.onAuthStateChange((event, session) => {
     if (event === 'INITIAL_SESSION') return;
-    if (event === 'TOKEN_REFRESHED') {
+    if (event === 'TOKEN_REFRESHED' || event === 'USER_UPDATED') {
       useAuthStore.setState({ session });
       return;
     }

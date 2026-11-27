@@ -1,16 +1,119 @@
-import { Button, PlaceholderScreen } from '@/components';
+import { useState } from 'react';
+import { Alert, StyleSheet, View } from 'react-native';
+
+import { AppHeader, Badge, Button, Card, Screen, Text, TextField } from '@/components';
+import { TimeStepper } from '@/components/TimeStepper';
+import { errorMessage } from '@/lib/errors';
+import { supabase } from '@/lib/supabase';
+import { minutesToTime, timeToMinutes } from '@/lib/time';
 import { useAuthStore } from '@/stores/authStore';
+import { shared, spacing } from '@/theme';
+
+type MealKey = 'breakfast_time' | 'lunch_time' | 'dinner_time' | 'sleep_time';
+
+const MEALS: readonly { key: MealKey; label: string; fallback: string }[] = [
+  { key: 'breakfast_time', label: 'Breakfast', fallback: '08:00:00' },
+  { key: 'lunch_time', label: 'Lunch', fallback: '13:30:00' },
+  { key: 'dinner_time', label: 'Dinner', fallback: '20:30:00' },
+  { key: 'sleep_time', label: 'Sleep', fallback: '23:00:00' },
+];
 
 export default function ProfileScreen() {
+  const profile = useAuthStore((s) => s.profile);
+  const setProfile = useAuthStore((s) => s.setProfile);
   const signOut = useAuthStore((s) => s.signOut);
 
+  const [fullName, setFullName] = useState(profile?.full_name ?? '');
+  const [phone, setPhone] = useState(profile?.phone ?? '');
+  const [times, setTimes] = useState<Record<MealKey, number>>(() => {
+    const entries = MEALS.map(({ key, fallback }) => [key, timeToMinutes(profile?.[key] ?? fallback)]);
+    return Object.fromEntries(entries) as Record<MealKey, number>;
+  });
+  const [saving, setSaving] = useState(false);
+  const [nameError, setNameError] = useState<string | null>(null);
+
+  const dirty =
+    !!profile &&
+    (fullName.trim() !== profile.full_name ||
+      phone.trim() !== (profile.phone ?? '') ||
+      MEALS.some(({ key }) => minutesToTime(times[key]) !== profile[key].slice(0, 8)));
+
+  const save = async () => {
+    if (!profile) return;
+    if (fullName.trim().length < 2) {
+      setNameError('Please enter your full name.');
+      return;
+    }
+    setNameError(null);
+    setSaving(true);
+    const { data, error } = await supabase
+      .from('profiles')
+      .update({
+        full_name: fullName.trim(),
+        phone: phone.trim() || null,
+        breakfast_time: minutesToTime(times.breakfast_time),
+        lunch_time: minutesToTime(times.lunch_time),
+        dinner_time: minutesToTime(times.dinner_time),
+        sleep_time: minutesToTime(times.sleep_time),
+      })
+      .eq('id', profile.id)
+      .select('*')
+      .single();
+    setSaving(false);
+    if (error) {
+      Alert.alert('Could not save', errorMessage(error));
+      return;
+    }
+    setProfile(data);
+  };
+
+  const confirmSignOut = () => {
+    Alert.alert('Sign out?', 'Your alarms on this phone will stop until you sign in again.', [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Sign out', style: 'destructive', onPress: () => void signOut() },
+    ]);
+  };
+
   return (
-    <PlaceholderScreen
-      title="Profile"
-      subtitle="Account, meal times, sign out"
-      back={false}
-      inTabs
-      footer={<Button label="Sign out" variant="danger" onPress={() => void signOut()} />}
-    />
+    <Screen header={<AppHeader title="Profile" back={false} />} edges={['top']}>
+      <Card>
+        <View style={styles.headerRow}>
+          <Text variant="heading" style={styles.flex}>
+            Your details
+          </Text>
+          <Badge
+            label={profile?.role === 'caregiver' ? 'Caregiver' : 'Patient'}
+            tone="success"
+            icon={profile?.role === 'caregiver' ? 'heart' : 'user'}
+          />
+        </View>
+        <TextField label="Full name" value={fullName} onChangeText={setFullName} error={nameError} autoCapitalize="words" />
+        <TextField label="Phone" value={phone} onChangeText={setPhone} keyboardType="phone-pad" />
+      </Card>
+
+      <Card>
+        <Text variant="heading">Meal and sleep times</Text>
+        <Text variant="caption" color={shared.textSecondary}>
+          Alarms for &quot;before meal&quot; and &quot;after meal&quot; medicines are set around these
+          times.
+        </Text>
+        {MEALS.map(({ key, label }) => (
+          <TimeStepper
+            key={key}
+            label={label}
+            minutes={times[key]}
+            onChange={(value) => setTimes((current) => ({ ...current, [key]: value }))}
+          />
+        ))}
+      </Card>
+
+      <Button label="Save changes" onPress={save} loading={saving} disabled={!dirty} />
+      <Button label="Sign out" variant="danger" icon="log-out" onPress={confirmSignOut} />
+    </Screen>
   );
 }
+
+const styles = StyleSheet.create({
+  headerRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  flex: { flex: 1 },
+});

@@ -15,7 +15,12 @@ if (missing.length > 0) {
   );
 }
 
+// The client needs the bare project URL; tolerate a pasted REST endpoint or trailing slash.
+function projectUrl(raw: string): string {
+  return raw.trim().replace(/\/rest\/v1\/?$/, '').replace(/\/+$/, '');
+}
+
 export const env = {
-  supabaseUrl: supabaseUrl as string,
-  supabaseAnonKey: supabaseAnonKey as string,
+  supabaseUrl: projectUrl(supabaseUrl as string),
+  supabaseAnonKey: (supabaseAnonKey as string).trim(),
 };

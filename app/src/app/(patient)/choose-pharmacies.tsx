@@ -1,11 +1,247 @@
-import { PlaceholderScreen } from '@/components';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { router, useLocalSearchParams } from 'expo-router';
+import { useEffect, useMemo, useState } from 'react';
+import { ActivityIndicator, Alert, StyleSheet, View } from 'react-native';
 
-export default function ChoosePharmaciesScreen() {
+import { AppHeader, Badge, Button, Card, EmptyState, Icon, Screen, Text } from '@/components';
+import { PharmacyMap, type MapPin } from '@/components/PharmacyMap';
+import { errorMessage } from '@/lib/errors';
+import { FunctionCallError } from '@/lib/functions';
+import { getCurrentCoordinates, type Coordinates } from '@/services/location';
+import {
+  fetchNearbyPharmacies,
+  formatDistance,
+  MAX_PHARMACIES,
+  sendToPharmacies,
+  type NearbyPharmacy,
+} from '@/services/requests';
+import { shared, spacing, useRoleTheme } from '@/theme';
+
+type LocationState = 'locating' | 'found' | 'unavailable';
+
+const PRESELECT = 3;
+
+function PharmacyRow({
+  pharmacy,
+  number,
+  selected,
+  onPress,
+}: {
+  pharmacy: NearbyPharmacy;
+  number: number;
+  selected: boolean;
+  onPress: () => void;
+}) {
+  const theme = useRoleTheme();
+  const distance = formatDistance(pharmacy.distance_km);
+
   return (
-    <PlaceholderScreen
-      title="Choose pharmacies"
-      subtitle="Map and list, pick up to 5"
-      links={[{ label: 'Replies', href: '/replies' }]}
-    />
+    <Card
+      onPress={onPress}
+      selected={selected}
+      accessibilityLabel={`${number}. ${pharmacy.name}${distance ? `, ${distance} away` : ''}${selected ? ', selected' : ''}`}
+    >
+      <View style={styles.row}>
+        <View
+          style={[
+            styles.number,
+            selected
+              ? { backgroundColor: theme.accent, borderColor: theme.accent }
+              : { borderColor: theme.accent },
+          ]}
+        >
+          <Text variant="label" color={selected ? shared.white : theme.accent}>
+            {number}
+          </Text>
+        </View>
+        <View style={styles.body}>
+          <Text variant="bodyStrong" numberOfLines={1}>
+            {pharmacy.name}
+          </Text>
+          <Text variant="caption" color={shared.textSecondary} numberOfLines={1}>
+            {pharmacy.address}
+          </Text>
+          <View style={styles.tags}>
+            <Badge label="Verified pharmacy" tone="success" icon="shield" />
+            {distance ? <Badge label={distance} tone="neutral" icon="map-pin" /> : null}
+            {pharmacy.is_demo ? <Badge label="Demo · replies automatically" tone="info" /> : null}
+          </View>
+        </View>
+        <Icon
+          name={selected ? 'check-square' : 'square'}
+          size={22}
+          color={selected ? theme.accent : shared.textMuted}
+        />
+      </View>
+    </Card>
   );
 }
+
+export default function ChoosePharmaciesScreen() {
+  const { id } = useLocalSearchParams<{ id: string }>();
+  const theme = useRoleTheme();
+  const queryClient = useQueryClient();
+  const [coords, setCoords] = useState<Coordinates | null>(null);
+  const [locationState, setLocationState] = useState<LocationState>('locating');
+  // null until the user touches the list; until then the nearest few are preselected.
+  const [selection, setSelection] = useState<string[] | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    getCurrentCoordinates()
+      .then((found) => {
+        if (!active) return;
+        setCoords(found);
+        setLocationState('found');
+      })
+      .catch(() => {
+        if (active) setLocationState('unavailable');
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const nearby = useQuery({
+    queryKey: ['nearby-pharmacies', coords?.latitude ?? null, coords?.longitude ?? null],
+    queryFn: () => fetchNearbyPharmacies(coords),
+    enabled: locationState !== 'locating',
+  });
+  const pharmacies = useMemo(() => nearby.data ?? [], [nearby.data]);
+  const selected = useMemo(
+    () => selection ?? pharmacies.slice(0, PRESELECT).map((p) => p.id),
+    [selection, pharmacies],
+  );
+
+  const toggle = (pharmacyId: string) => {
+    if (selected.includes(pharmacyId)) {
+      setSelection(selected.filter((s) => s !== pharmacyId));
+      return;
+    }
+    if (selected.length >= MAX_PHARMACIES) {
+      Alert.alert('Up to 5 pharmacies', 'Unselect one before choosing another.');
+      return;
+    }
+    setSelection([...selected, pharmacyId]);
+  };
+
+  const pins: MapPin[] = useMemo(
+    () =>
+      pharmacies.flatMap((p, index) =>
+        p.latitude !== null && p.longitude !== null
+          ? [
+              {
+                id: p.id,
+                number: index + 1,
+                latitude: p.latitude,
+                longitude: p.longitude,
+                selected: selected.includes(p.id),
+              },
+            ]
+          : [],
+      ),
+    [pharmacies, selected],
+  );
+
+  const send = useMutation({
+    mutationFn: () => sendToPharmacies(id, selected),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['prescriptions'] });
+      void queryClient.invalidateQueries({ queryKey: ['prescription', id] });
+      router.replace({ pathname: '/replies', params: { id } });
+    },
+    onError: (error) => {
+      if (error instanceof FunctionCallError && error.code === 'pharmacy_unavailable') {
+        setSelection(null);
+        void nearby.refetch();
+      }
+      Alert.alert('Could not send', errorMessage(error));
+    },
+  });
+
+  const count = selected.length;
+
+  return (
+    <Screen
+      header={<AppHeader title="Choose pharmacies" subtitle={`Pick up to ${MAX_PHARMACIES}`} />}
+      footer={
+        <>
+          <Text variant="caption" color={shared.textSecondary} align="center">
+            Pharmacies only see the prescription photo and the medicine details.
+          </Text>
+          <Button
+            label={count === 1 ? 'Send to 1 pharmacy' : `Send to ${count} pharmacies`}
+            icon="send"
+            onPress={() => send.mutate()}
+            loading={send.isPending}
+            disabled={count === 0}
+          />
+        </>
+      }
+    >
+      {locationState === 'locating' || nearby.isPending ? (
+        <View style={styles.loading}>
+          <ActivityIndicator color={theme.accent} />
+          <Text color={shared.textSecondary}>
+            {locationState === 'locating' ? 'Finding your location…' : 'Finding pharmacies…'}
+          </Text>
+        </View>
+      ) : nearby.isError ? (
+        <EmptyState
+          icon="wifi-off"
+          title="Could not load pharmacies"
+          message={errorMessage(nearby.error)}
+          actionLabel="Try again"
+          onAction={() => void nearby.refetch()}
+        />
+      ) : pharmacies.length === 0 ? (
+        <EmptyState
+          icon="map-pin"
+          title="No pharmacies nearby yet"
+          message="No approved pharmacies are taking requests within 15 km of you."
+        />
+      ) : (
+        <>
+          {pins.length > 0 ? (
+            <PharmacyMap user={coords} pins={pins} accent={theme.accent} onTogglePin={toggle} />
+          ) : null}
+          {locationState === 'unavailable' ? (
+            <Card style={styles.notice}>
+              <Text variant="caption" color={shared.warningText}>
+                Location is off, so distances are unavailable. Showing pharmacies you can still use.
+              </Text>
+            </Card>
+          ) : null}
+          <Text variant="label" color={shared.textSecondary}>
+            {count} of {MAX_PHARMACIES} selected
+          </Text>
+          {pharmacies.map((pharmacy, index) => (
+            <PharmacyRow
+              key={pharmacy.id}
+              pharmacy={pharmacy}
+              number={index + 1}
+              selected={selected.includes(pharmacy.id)}
+              onPress={() => toggle(pharmacy.id)}
+            />
+          ))}
+        </>
+      )}
+    </Screen>
+  );
+}
+
+const styles = StyleSheet.create({
+  loading: { alignItems: 'center', gap: spacing.sm, paddingVertical: spacing.xxxl },
+  row: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
+  number: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    borderWidth: 2,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  body: { flex: 1, gap: spacing.xs },
+  tags: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs },
+  notice: { backgroundColor: shared.warningBg, borderColor: shared.warningBg },
+});

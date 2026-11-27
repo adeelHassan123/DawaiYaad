@@ -1,23 +1,118 @@
-import { StyleSheet, View } from 'react-native';
+import { router } from 'expo-router';
+import { useState } from 'react';
+import { Pressable, StyleSheet, View } from 'react-native';
 
-import { Button, Card, PlaceholderScreen, Text } from '@/components';
+import { Button, Card, Icon, Screen, Text, type IconName } from '@/components';
 import { useAuthStore } from '@/stores/authStore';
-import { shared, spacing } from '@/theme';
+import { rolePalettes, shared, spacing, type RoleKey } from '@/theme';
+import type { UserRole } from '@/types/models';
+
+type SignupRole = Exclude<UserRole, 'admin'>;
+
+const ROLES: readonly {
+  role: SignupRole;
+  title: string;
+  description: string;
+  icon: IconName;
+  palette: RoleKey;
+}[] = [
+  {
+    role: 'patient',
+    title: 'Patient',
+    description: 'Scan your prescription and get medicine reminders',
+    icon: 'user',
+    palette: 'patient',
+  },
+  {
+    role: 'caregiver',
+    title: 'Caregiver',
+    description: 'Manage medicines for a parent or family member',
+    icon: 'heart',
+    palette: 'patient',
+  },
+  {
+    role: 'pharmacy',
+    title: 'Pharmacy',
+    description: 'Verify prescriptions and receive orders nearby',
+    icon: 'plus-square',
+    palette: 'pharmacy',
+  },
+];
 
 export default function WelcomeScreen() {
+  const [selected, setSelected] = useState<SignupRole>('patient');
+  const accent = rolePalettes[ROLES.find((r) => r.role === selected)?.palette ?? 'patient'].accent;
+
   return (
-    <View style={styles.root}>
-      <PlaceholderScreen
-        title="Welcome"
-        subtitle="Choose Patient, Caregiver or Pharmacy"
-        back={false}
-        links={[
-          { label: 'Sign up', href: '/sign-up' },
-          { label: 'Sign in', href: '/sign-in' },
-        ]}
-      />
+    <Screen
+      footer={
+        <>
+          <Button
+            label="Continue"
+            onPress={() => router.push({ pathname: '/sign-up', params: { role: selected } })}
+          />
+          <Pressable
+            onPress={() => router.push('/sign-in')}
+            accessibilityRole="link"
+            style={styles.signInLink}
+          >
+            <Text color={shared.textSecondary}>
+              Already have an account?{' '}
+              <Text variant="bodyStrong" color={accent}>
+                Sign in
+              </Text>
+            </Text>
+          </Pressable>
+        </>
+      }
+    >
+      <View style={styles.hero}>
+        <View style={[styles.logo, { backgroundColor: rolePalettes.patient.accent }]}>
+          <Icon name="clipboard" size={26} color={shared.white} />
+        </View>
+        <Text variant="display">DawaiYaad</Text>
+        <Text color={shared.textSecondary}>
+          Photograph your prescription, get it checked by a licensed pharmacist, and never miss a
+          dose with Urdu reminders.
+        </Text>
+      </View>
+
+      <Text variant="label" color={shared.textSecondary} style={styles.sectionLabel}>
+        I am a
+      </Text>
+      {ROLES.map((item) => {
+        const palette = rolePalettes[item.palette];
+        const isSelected = item.role === selected;
+        return (
+          <Card
+            key={item.role}
+            onPress={() => setSelected(item.role)}
+            selected={isSelected}
+            accessibilityLabel={`${item.title}. ${item.description}`}
+            style={isSelected ? { borderColor: palette.accent } : undefined}
+          >
+            <View style={styles.roleRow}>
+              <View style={[styles.roleIcon, { backgroundColor: palette.accentSoft }]}>
+                <Icon name={item.icon} size={22} color={palette.accent} />
+              </View>
+              <View style={styles.roleText}>
+                <Text variant="heading">{item.title}</Text>
+                <Text variant="caption" color={shared.textSecondary}>
+                  {item.description}
+                </Text>
+              </View>
+              <Icon
+                name={isSelected ? 'check-circle' : 'circle'}
+                size={22}
+                color={isSelected ? palette.accent : shared.border}
+              />
+            </View>
+          </Card>
+        );
+      })}
+
       {__DEV__ ? <DevPreview /> : null}
-    </View>
+    </Screen>
   );
 }
 
@@ -26,23 +121,46 @@ function DevPreview() {
 
   return (
     <View style={styles.dev}>
-      <Card>
-        <Text variant="label" color={shared.textSecondary}>
-          Development only: browse screens without an account
-        </Text>
-        <Button label="Preview patient screens" size="sm" onPress={() => setPreviewRole('patient')} />
-        <Button
-          label="Preview pharmacy screens"
-          size="sm"
-          variant="secondary"
-          onPress={() => setPreviewRole('pharmacy')}
-        />
-      </Card>
+      <Text variant="caption" color={shared.textMuted}>
+        Development only: browse screens without an account
+      </Text>
+      <View style={styles.devButtons}>
+        <Button label="Preview patient" size="sm" variant="ghost" fullWidth={false} onPress={() => setPreviewRole('patient')} />
+        <Button label="Preview pharmacy" size="sm" variant="ghost" fullWidth={false} onPress={() => setPreviewRole('pharmacy')} />
+      </View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1 },
-  dev: { position: 'absolute', left: spacing.lg, right: spacing.lg, bottom: spacing.xxxl },
+  hero: { gap: spacing.sm, paddingTop: spacing.xxl, paddingBottom: spacing.lg },
+  logo: {
+    width: 52,
+    height: 52,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: spacing.sm,
+  },
+  sectionLabel: { marginTop: spacing.sm },
+  roleRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
+  roleIcon: {
+    width: 44,
+    height: 44,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  roleText: { flex: 1, gap: 2 },
+  signInLink: { minHeight: 44, alignItems: 'center', justifyContent: 'center' },
+  dev: {
+    marginTop: spacing.lg,
+    padding: spacing.md,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderStyle: 'dashed',
+    borderColor: shared.border,
+    gap: spacing.xs,
+  },
+  devButtons: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
 });

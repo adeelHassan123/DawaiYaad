@@ -1,11 +1,306 @@
-import { PlaceholderScreen } from '@/components';
+import { useQueryClient } from '@tanstack/react-query';
+import { CameraView, useCameraPermissions } from 'expo-camera';
+import { router } from 'expo-router';
+import { StatusBar } from 'expo-status-bar';
+import { useRef, useState } from 'react';
+import { ActivityIndicator, Alert, Image, Linking, Pressable, StyleSheet, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
-export default function ScanScreen() {
+import { Button, EmptyState, Icon, IconButton, Screen, Text } from '@/components';
+import { errorMessage } from '@/lib/errors';
+import { FunctionCallError } from '@/lib/functions';
+import { createScannedPrescription, extractMedicines } from '@/services/prescriptions';
+import { pickImage, PermissionDeniedError } from '@/services/storage';
+import { useAuthStore } from '@/stores/authStore';
+import { rolePalettes, shared, spacing } from '@/theme';
+
+type Step = 'uploading' | 'reading';
+
+const GUIDE = 36;
+
+function CornerGuides() {
   return (
-    <PlaceholderScreen
-      title="Scan prescription"
-      subtitle="Camera with corner guides, or pick from gallery"
-      links={[{ label: 'Review', href: '/review' }]}
-    />
+    <View style={styles.guides} pointerEvents="none">
+      <View style={[styles.corner, styles.topLeft]} />
+      <View style={[styles.corner, styles.topRight]} />
+      <View style={[styles.corner, styles.bottomLeft]} />
+      <View style={[styles.corner, styles.bottomRight]} />
+    </View>
   );
 }
+
+function ProgressSteps({ step }: { step: Step }) {
+  const steps: { key: Step; label: string }[] = [
+    { key: 'uploading', label: 'Uploading photo' },
+    { key: 'reading', label: 'Reading prescription' },
+  ];
+  const currentIndex = steps.findIndex((s) => s.key === step);
+
+  return (
+    <View style={styles.progress} accessibilityLiveRegion="polite">
+      {steps.map((s, index) => {
+        const done = index < currentIndex;
+        const active = index === currentIndex;
+        return (
+          <View key={s.key} style={styles.progressRow}>
+            {done ? (
+              <Icon name="check-circle" size={22} color={shared.white} />
+            ) : active ? (
+              <ActivityIndicator color={shared.white} />
+            ) : (
+              <Icon name="circle" size={22} color="rgba(255,255,255,0.5)" />
+            )}
+            <Text variant="bodyStrong" color={active || done ? shared.white : 'rgba(255,255,255,0.6)'}>
+              {s.label}
+              {active ? '…' : ''}
+            </Text>
+          </View>
+        );
+      })}
+      {step === 'reading' ? (
+        <Text variant="caption" color="rgba(255,255,255,0.8)">
+          This can take up to 40 seconds.
+        </Text>
+      ) : null}
+    </View>
+  );
+}
+
+interface PreviewOverlayProps {
+  uri: string | null;
+  step: Step | null;
+  onRetake: () => void;
+  onConfirm: () => void;
+}
+
+function PreviewOverlay({ uri, step, onRetake, onConfirm }: PreviewOverlayProps) {
+  if (!uri) return null;
+  return (
+    <View style={StyleSheet.absoluteFill}>
+      <View style={styles.black}>
+        <Image source={{ uri }} style={styles.preview} resizeMode="contain" />
+        <SafeAreaView edges={['bottom']} style={styles.previewBar}>
+          {step ? (
+            <ProgressSteps step={step} />
+          ) : (
+            <View style={styles.previewButtons}>
+              <Button
+                label="Retake"
+                variant="secondary"
+                icon="rotate-ccw"
+                fullWidth={false}
+                style={styles.flex}
+                onPress={onRetake}
+              />
+              <Button label="Use photo" icon="check" fullWidth={false} style={styles.flex} onPress={onConfirm} />
+            </View>
+          )}
+        </SafeAreaView>
+      </View>
+    </View>
+  );
+}
+
+export default function ScanScreen() {
+  const queryClient = useQueryClient();
+  const profile = useAuthStore((s) => s.profile);
+  const [permission, requestPermission] = useCameraPermissions();
+  const camera = useRef<CameraView>(null);
+  const [flash, setFlash] = useState<'off' | 'on'>('off');
+  const [cameraReady, setCameraReady] = useState(false);
+  const [capturing, setCapturing] = useState(false);
+  const [photoUri, setPhotoUri] = useState<string | null>(null);
+  const [step, setStep] = useState<Step | null>(null);
+
+  const close = () => (router.canGoBack() ? router.back() : router.replace('/home'));
+
+  const fromGallery = async () => {
+    try {
+      const uri = await pickImage('library');
+      if (uri) setPhotoUri(uri);
+    } catch (error) {
+      Alert.alert('Could not open photos', errorMessage(error));
+    }
+  };
+
+  const capture = async () => {
+    if (!camera.current || capturing) return;
+    setCapturing(true);
+    try {
+      const photo = await camera.current.takePictureAsync({ quality: 0.85 });
+      if (photo?.uri) setPhotoUri(photo.uri);
+    } catch (error) {
+      Alert.alert('Could not take the photo', errorMessage(error));
+    } finally {
+      setCapturing(false);
+    }
+  };
+
+  const confirmPhoto = async () => {
+    if (!photoUri) return;
+    if (!profile) {
+      Alert.alert('Sign in needed', 'Sign in to scan and save prescriptions.');
+      return;
+    }
+    setStep('uploading');
+    let prescriptionId: string;
+    try {
+      prescriptionId = await createScannedPrescription(profile.id, photoUri);
+    } catch (error) {
+      setStep(null);
+      const title = error instanceof PermissionDeniedError ? 'Permission needed' : 'Upload failed';
+      Alert.alert(title, errorMessage(error));
+      return;
+    }
+
+    setStep('reading');
+    let ocrError: string | undefined;
+    try {
+      await extractMedicines(prescriptionId);
+    } catch (error) {
+      ocrError = error instanceof FunctionCallError ? error.code : 'model_error';
+    }
+    void queryClient.invalidateQueries({ queryKey: ['prescriptions'] });
+    router.replace({
+      pathname: '/review',
+      params: ocrError ? { id: prescriptionId, ocrError } : { id: prescriptionId },
+    });
+  };
+
+  if (!permission) {
+    return <View style={styles.black} />;
+  }
+
+  if (!permission.granted) {
+    return (
+      <Screen scroll={false}>
+        <View style={styles.permission}>
+          <EmptyState
+            icon="camera-off"
+            title="Camera access needed"
+            message="DawaiYaad uses the camera only to photograph your prescription. You can also choose a photo from your gallery."
+          />
+          {permission.canAskAgain ? (
+            <Button label="Allow camera" icon="camera" onPress={() => void requestPermission()} />
+          ) : (
+            <Button label="Open settings" icon="settings" onPress={() => void Linking.openSettings()} />
+          )}
+          <Button label="Choose from gallery" icon="image" variant="secondary" onPress={fromGallery} />
+          <Button label="Cancel" variant="ghost" onPress={close} />
+        </View>
+        <PreviewOverlay
+          uri={photoUri}
+          step={step}
+          onRetake={() => setPhotoUri(null)}
+          onConfirm={() => void confirmPhoto()}
+        />
+      </Screen>
+    );
+  }
+
+  return (
+    <View style={styles.black}>
+      <StatusBar style="light" />
+      <CameraView
+        ref={camera}
+        style={StyleSheet.absoluteFill}
+        facing="back"
+        flash={flash}
+        onCameraReady={() => setCameraReady(true)}
+      />
+      <CornerGuides />
+
+      <SafeAreaView edges={['top']} style={styles.topBar}>
+        <IconButton icon="x" accessibilityLabel="Close scanner" onPress={close} color={shared.white} background="rgba(0,0,0,0.35)" />
+        <Text variant="bodyStrong" color={shared.white}>
+          Fit the prescription in the frame
+        </Text>
+        <IconButton
+          icon={flash === 'on' ? 'zap' : 'zap-off'}
+          accessibilityLabel={flash === 'on' ? 'Turn flash off' : 'Turn flash on'}
+          onPress={() => setFlash((f) => (f === 'on' ? 'off' : 'on'))}
+          color={shared.white}
+          background="rgba(0,0,0,0.35)"
+        />
+      </SafeAreaView>
+
+      <SafeAreaView edges={['bottom']} style={styles.bottomBar}>
+        <IconButton icon="image" accessibilityLabel="Choose from gallery" onPress={() => void fromGallery()} color={shared.white} background="rgba(0,0,0,0.35)" size={24} />
+        <Pressable
+          onPress={() => void capture()}
+          disabled={!cameraReady || capturing}
+          accessibilityRole="button"
+          accessibilityLabel="Take photo"
+          style={({ pressed }) => [styles.shutter, pressed && styles.shutterPressed]}
+        >
+          {capturing ? <ActivityIndicator color={rolePalettes.patient.accent} /> : <View style={styles.shutterInner} />}
+        </Pressable>
+        <View style={styles.spacer} />
+      </SafeAreaView>
+
+      <PreviewOverlay
+        uri={photoUri}
+        step={step}
+        onRetake={() => setPhotoUri(null)}
+        onConfirm={() => void confirmPhoto()}
+      />
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  black: { flex: 1, backgroundColor: '#000' },
+  flex: { flex: 1 },
+  permission: { flex: 1, justifyContent: 'center', gap: spacing.sm },
+  guides: {
+    position: 'absolute',
+    top: '16%',
+    bottom: '22%',
+    left: '7%',
+    right: '7%',
+  },
+  corner: { position: 'absolute', width: GUIDE, height: GUIDE, borderColor: shared.white },
+  topLeft: { top: 0, left: 0, borderTopWidth: 4, borderLeftWidth: 4, borderTopLeftRadius: 14 },
+  topRight: { top: 0, right: 0, borderTopWidth: 4, borderRightWidth: 4, borderTopRightRadius: 14 },
+  bottomLeft: { bottom: 0, left: 0, borderBottomWidth: 4, borderLeftWidth: 4, borderBottomLeftRadius: 14 },
+  bottomRight: { bottom: 0, right: 0, borderBottomWidth: 4, borderRightWidth: 4, borderBottomRightRadius: 14 },
+  topBar: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: spacing.md,
+    paddingTop: spacing.sm,
+  },
+  bottomBar: {
+    position: 'absolute',
+    bottom: 0,
+    left: 0,
+    right: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: spacing.xxl,
+    paddingBottom: spacing.xxl,
+  },
+  shutter: {
+    width: 78,
+    height: 78,
+    borderRadius: 39,
+    borderWidth: 5,
+    borderColor: shared.white,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  shutterPressed: { opacity: 0.7 },
+  shutterInner: { width: 60, height: 60, borderRadius: 30, backgroundColor: shared.white },
+  spacer: { width: 44 },
+  preview: { flex: 1, width: '100%' },
+  previewBar: { paddingHorizontal: spacing.lg, paddingTop: spacing.lg, paddingBottom: spacing.lg },
+  previewButtons: { flexDirection: 'row', gap: spacing.md },
+  progress: { gap: spacing.md, paddingVertical: spacing.sm },
+  progressRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
+});

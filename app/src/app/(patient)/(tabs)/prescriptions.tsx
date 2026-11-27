@@ -1,16 +1,67 @@
-import { PlaceholderScreen } from '@/components';
+import { router } from 'expo-router';
+import { ActivityIndicator, FlatList, RefreshControl, StyleSheet } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+
+import { AppHeader, EmptyState, PrescriptionCard } from '@/components';
+import { usePrescriptionList } from '@/hooks/usePrescriptionList';
+import { errorMessage } from '@/lib/errors';
+import { routeForStatus } from '@/services/prescriptions';
+import { spacing, useRoleTheme } from '@/theme';
 
 export default function PrescriptionsScreen() {
+  const theme = useRoleTheme();
+  const { list, photos } = usePrescriptionList();
+  const data = list.data ?? [];
+
   return (
-    <PlaceholderScreen
-      title="Prescriptions"
-      subtitle="All your scanned prescriptions"
-      back={false}
-      inTabs
-      links={[
-        { label: 'Replies', href: '/replies' },
-        { label: 'Reserved', href: '/reserved' },
-      ]}
-    />
+    <SafeAreaView style={[styles.root, { backgroundColor: theme.background }]} edges={['top']}>
+      <AppHeader title="Prescriptions" back={false} />
+      <FlatList
+        data={data}
+        keyExtractor={(p) => p.id}
+        contentContainerStyle={styles.content}
+        refreshControl={
+          <RefreshControl
+            refreshing={list.isRefetching}
+            onRefresh={() => void list.refetch()}
+            colors={[theme.accent]}
+          />
+        }
+        renderItem={({ item }) => (
+          <PrescriptionCard
+            prescription={item}
+            photoUrl={item.image_path ? photos[item.image_path] : undefined}
+            onPress={() => router.push(routeForStatus(item.status, item.id))}
+          />
+        )}
+        ListEmptyComponent={
+          list.isPending ? (
+            <ActivityIndicator style={styles.loading} color={theme.accent} />
+          ) : list.isError ? (
+            <EmptyState
+              icon="wifi-off"
+              title="Could not load prescriptions"
+              message={errorMessage(list.error)}
+              actionLabel="Try again"
+              onAction={() => void list.refetch()}
+            />
+          ) : (
+            <EmptyState
+              icon="file-text"
+              title="No prescriptions yet"
+              message="Take a photo of a prescription and we will turn it into a medicine schedule."
+              actionLabel="Scan your first prescription"
+              onAction={() => router.push('/scan')}
+            />
+          )
+        }
+      />
+    </SafeAreaView>
   );
 }
+
+const styles = StyleSheet.create({
+  root: { flex: 1 },
+  content: { padding: spacing.lg, paddingTop: spacing.sm, gap: spacing.md, flexGrow: 1 },
+  loading: { marginTop: spacing.xxxl },
+});
