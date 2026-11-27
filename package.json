@@ -4,9 +4,11 @@
   "scripts": {
     "db:push": "supabase db push --remote --include-seed",
     "types": "node scripts/gen-types.mjs",
-    "deploy": "supabase functions deploy --use-api"
+    "deploy": "supabase functions deploy --use-api",
+    "icons": "node scripts/generate-icons.mjs"
   },
   "devDependencies": {
+    "sharp": "^0.35.5",
     "supabase": "^3.4.0"
   }
 }

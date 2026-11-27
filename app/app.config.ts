@@ -9,6 +9,13 @@ const notifeeMavenRepo = pathToFileURL(
   path.join(path.dirname(require.resolve('@notifee/react-native/package.json')), 'android', 'libs'),
 ).href;
 
+// Which voice clips exist in assets/audio decides the alarm sound (read at runtime via extra).
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const withAlarmSupport = require('./plugins/withAlarmSupport') as {
+  findClips: (projectRoot: string) => { clip: string }[];
+};
+const alarmClips = withAlarmSupport.findClips(__dirname).map((c) => c.clip);
+
 export default ({ config }: ConfigContext): ExpoConfig => ({
   ...config,
   name: 'DawaiYaad',
@@ -24,7 +31,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     package: 'com.dawaiyaad.app',
     versionCode: 1,
     adaptiveIcon: {
-      backgroundColor: '#F5F6F3',
+      backgroundColor: '#1E6B50',
       foregroundImage: './assets/images/android-icon-foreground.png',
       backgroundImage: './assets/images/android-icon-background.png',
       monochromeImage: './assets/images/android-icon-monochrome.png',
@@ -51,7 +58,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       {
         backgroundColor: '#F5F6F3',
         image: './assets/images/splash-icon.png',
-        imageWidth: 96,
+        imageWidth: 140,
       },
     ],
     [
@@ -96,9 +103,12 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       {
         android: {
           extraMavenRepos: [notifeeMavenRepo],
+          enableMinifyInReleaseBuilds: true,
+          enableShrinkResourcesInReleaseBuilds: true,
         },
       },
     ],
+    './plugins/withAlarmSupport',
   ],
   experiments: {
     typedRoutes: true,
@@ -107,5 +117,6 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   extra: {
     ...config.extra,
     eas: { projectId: '651234ab-b155-4474-a807-d34357e4f5af' },
+    alarmClips,
   },
 });

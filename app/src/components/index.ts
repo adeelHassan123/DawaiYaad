@@ -8,7 +8,6 @@ export * from './EmptyState';
 export * from './Icon';
 export * from './IconButton';
 export * from './MedicineDoseChips';
-export * from './PlaceholderScreen';
 export * from './PrescriptionCard';
 export * from './Screen';
 export * from './SegmentedControl';

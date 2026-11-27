@@ -1,8 +1,10 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { Stack } from 'expo-router';
+import { router, Stack } from 'expo-router';
 import { useEffect } from 'react';
 
+import { useAlarmMaintenance, useAlarmRouting } from '@/hooks/useAlarms';
 import { supabase } from '@/lib/supabase';
+import { isSetupDone } from '@/services/alarmPermissions';
 import { ensureNotifications, notify } from '@/services/notify';
 import { useAuthStore } from '@/stores/authStore';
 
@@ -58,9 +60,26 @@ function usePatientLiveUpdates(patientId: string | undefined) {
   }, [patientId, queryClient]);
 }
 
+// First patient sign-in on this phone: walk through the alarm permissions once.
+function useFirstRunAlarmSetup(patientId: string | undefined) {
+  useEffect(() => {
+    if (!patientId) return;
+    let active = true;
+    isSetupDone().then((done) => {
+      if (active && !done) router.push('/alarm-setup');
+    });
+    return () => {
+      active = false;
+    };
+  }, [patientId]);
+}
+
 export default function PatientLayout() {
   const patientId = useAuthStore((s) => s.profile?.id);
   usePatientLiveUpdates(patientId);
+  useAlarmMaintenance(patientId);
+  useAlarmRouting(Boolean(patientId));
+  useFirstRunAlarmSetup(patientId);
 
   return (
     <Stack screenOptions={{ headerShown: false, animation: 'slide_from_right' }}>

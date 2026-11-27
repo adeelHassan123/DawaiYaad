@@ -23,8 +23,9 @@
         "gradleCommand": ":app:assembleRelease"
       },
       "env": {
-        "EXPO_PUBLIC_SUPABASE_URL": "https://nxeseuxekxccucdatnmc.supabase.co/rest/v1/",
-        "EXPO_PUBLIC_SUPABASE_ANON_KEY": "sb_publishable__xcHnyj97Z93hbk9iD54cw_7tbf2D1V"
+        "EXPO_PUBLIC_SUPABASE_URL": "https://nxeseuxekxccucdatnmc.supabase.co",
+        "EXPO_PUBLIC_SUPABASE_ANON_KEY": "sb_publishable__xcHnyj97Z93hbk9iD54cw_7tbf2D1V",
+        "ORG_GRADLE_PROJECT_reactNativeArchitectures": "arm64-v8a"
       }
     }
   }

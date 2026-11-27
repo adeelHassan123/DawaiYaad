@@ -1,3 +1,4 @@
+import { router } from 'expo-router';
 import { useState } from 'react';
 import { Alert, StyleSheet, View } from 'react-native';
 
@@ -108,6 +109,12 @@ export default function ProfileScreen() {
       </Card>
 
       <Button label="Save changes" onPress={save} loading={saving} disabled={!dirty} />
+      <Button
+        label="Check alarm settings"
+        icon="bell"
+        variant="secondary"
+        onPress={() => router.push('/alarm-setup')}
+      />
       <Button label="Sign out" variant="danger" icon="log-out" onPress={confirmSignOut} />
     </Screen>
   );

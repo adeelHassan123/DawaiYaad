@@ -2,6 +2,7 @@ import type { Session } from '@supabase/supabase-js';
 import { create } from 'zustand';
 
 import { supabase } from '@/lib/supabase';
+import { cancelAllAlarms } from '@/services/alarms';
 import { fetchMyPharmacy } from '@/services/pharmacy';
 import type { Pharmacy, Profile, UserRole } from '@/types/models';
 
@@ -83,6 +84,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
   signOut: async () => {
     set({ previewRole: null });
+    // Alarms belong to this account; don't keep ringing after sign-out.
+    await cancelAllAlarms().catch(() => undefined);
     await supabase.auth.signOut();
   },
 }));

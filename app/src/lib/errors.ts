@@ -29,14 +29,20 @@ export function authErrorMessage(error: unknown): string {
     }
     if (error.status === 0) return 'No internet connection. Check your connection and try again.';
   }
-  return message || 'Something went wrong. Please try again.';
+  return message && message.length <= 160 && !TECHNICAL.test(message)
+    ? message
+    : 'Something went wrong. Please try again.';
 }
+
+// Database and runtime errors are useless to patients; only short, human messages get through.
+const TECHNICAL =
+  /violates|permission denied|row-level security|jwt|pgrst|duplicate key|syntax|does not exist|invalid input|null value|foreign key|schema cache|unexpected token|undefined is not|cannot read propert|typeerror|referenceerror|status code|\[object/i;
 
 export function errorMessage(error: unknown, fallback = 'Something went wrong. Please try again.') {
   if (error && typeof error === 'object' && 'message' in error) {
-    const message = String((error as { message: unknown }).message);
+    const message = String((error as { message: unknown }).message).trim();
     if (looksOffline(message)) return 'No internet connection. Check your connection and try again.';
-    if (message) return message;
+    if (message && message.length <= 160 && !TECHNICAL.test(message)) return message;
   }
   return fallback;
 }

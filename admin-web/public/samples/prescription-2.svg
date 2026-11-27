@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="1000" viewBox="0 0 800 1000">
+  <rect width="800" height="1000" fill="#FFFFFF"/>
+  <rect x="0" y="0" width="800" height="12" fill="#1F5A85"/>
+  <text x="48" y="80" font-family="Georgia, serif" font-size="32" font-weight="bold" fill="#14324A">Dr. Imran Qureshi</text>
+  <text x="48" y="114" font-family="Georgia, serif" font-size="20" fill="#3A5468">Child Specialist · Al-Shifa Clinic, G-9 Markaz, Islamabad</text>
+  <text x="48" y="140" font-family="Georgia, serif" font-size="18" fill="#3A5468">Sample prescription</text>
+  <line x1="48" y1="165" x2="752" y2="165" stroke="#C9D6E0" stroke-width="2"/>
+  <g font-family="Segoe Print, Bradley Hand, Comic Sans MS, cursive" fill="#22223B">
+    <text x="48" y="220" font-size="24">Pt: Hamza, 8 yrs       Wt 24 kg       20/11</text>
+    <text x="48" y="310" font-size="60" font-family="Georgia, serif">℞</text>
+    <text x="80" y="400" font-size="34">1. Syp Brufen 100mg/5ml</text>
+    <text x="140" y="450" font-size="30">5 ml  TDS  x 3d   after meal</text>
+    <text x="80" y="540" font-size="34">2. Tab Rigix 10mg</text>
+    <text x="140" y="590" font-size="30">0 + 0 + 1   x 5d   sone se pehle</text>
+    <text x="80" y="680" font-size="34">3. Tab Ponstan Forte 500mg</text>
+    <text x="140" y="730" font-size="30">SOS for pain</text>
+    <text x="520" y="900" font-size="30">I. Qureshi</text>
+  </g>
+</svg>

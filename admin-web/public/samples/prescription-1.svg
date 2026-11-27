@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="1000" viewBox="0 0 800 1000">
+  <rect width="800" height="1000" fill="#FFFDF7"/>
+  <rect x="0" y="0" width="800" height="150" fill="#E8F1EC"/>
+  <text x="48" y="70" font-family="Georgia, serif" font-size="34" font-weight="bold" fill="#1E3A2F">Dr. Sana Malik</text>
+  <text x="48" y="105" font-family="Georgia, serif" font-size="20" fill="#35524A">MBBS, FCPS (Medicine) · City Family Clinic</text>
+  <text x="48" y="132" font-family="Georgia, serif" font-size="18" fill="#35524A">Model Town, Lahore · Sample prescription</text>
+  <g font-family="Segoe Print, Bradley Hand, Comic Sans MS, cursive" fill="#1B2A4A">
+    <text x="48" y="210" font-size="24">Name: Abu Bakar        Age: 34        Date: 12/11</text>
+    <text x="48" y="300" font-size="64" font-family="Georgia, serif">℞</text>
+    <text x="80" y="390" font-size="34">1. Tab Augmentin 625mg</text>
+    <text x="140" y="440" font-size="30">1 + 1 + 1   x 5d   khane ke baad</text>
+    <text x="80" y="530" font-size="34">2. Cap Risek 20mg</text>
+    <text x="140" y="580" font-size="30">1 + 0 + 0   x 14d   khali pait</text>
+    <text x="80" y="670" font-size="34">3. Tab Panadol 500mg</text>
+    <text x="140" y="720" font-size="30">1 + 0 + 1   x 3d</text>
+    <text x="500" y="900" font-size="30">S. Malik</text>
+  </g>
+  <line x1="480" y1="910" x2="740" y2="910" stroke="#1B2A4A" stroke-width="2"/>
+</svg>
