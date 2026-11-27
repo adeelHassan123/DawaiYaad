@@ -17,6 +17,7 @@ import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
+import { InAppBanner } from '@/components/InAppBanner';
 import { queryClient } from '@/lib/queryClient';
 import { startAuthListener, useAuthStore, useEffectiveRole } from '@/stores/authStore';
 
@@ -74,6 +75,7 @@ export default function RootLayout() {
             <Stack.Screen name="admin-notice" />
           </Stack.Protected>
         </Stack>
+        <InAppBanner />
       </QueryClientProvider>
     </SafeAreaProvider>
   );

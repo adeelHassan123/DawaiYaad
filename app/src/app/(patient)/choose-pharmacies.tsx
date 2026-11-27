@@ -5,6 +5,7 @@ import { ActivityIndicator, Alert, StyleSheet, View } from 'react-native';
 
 import { AppHeader, Badge, Button, Card, EmptyState, Icon, Screen, Text } from '@/components';
 import { PharmacyMap, type MapPin } from '@/components/PharmacyMap';
+import { demoPosition } from '@/lib/demoLocation';
 import { errorMessage } from '@/lib/errors';
 import { FunctionCallError } from '@/lib/functions';
 import { getCurrentCoordinates, type Coordinates } from '@/services/location';
@@ -33,7 +34,7 @@ function PharmacyRow({
   onPress: () => void;
 }) {
   const theme = useRoleTheme();
-  const distance = formatDistance(pharmacy.distance_km);
+  const distance = pharmacy.is_demo ? null : formatDistance(pharmacy.distance_km);
 
   return (
     <Card
@@ -107,7 +108,11 @@ export default function ChoosePharmaciesScreen() {
     queryFn: () => fetchNearbyPharmacies(coords),
     enabled: locationState !== 'locating',
   });
-  const pharmacies = useMemo(() => nearby.data ?? [], [nearby.data]);
+  // Real pharmacies first (the RPC already orders them by distance), demo ones after.
+  const pharmacies = useMemo(
+    () => [...(nearby.data ?? [])].sort((a, b) => Number(a.is_demo) - Number(b.is_demo)),
+    [nearby.data],
+  );
   const selected = useMemo(
     () => selection ?? pharmacies.slice(0, PRESELECT).map((p) => p.id),
     [selection, pharmacies],
@@ -127,24 +132,22 @@ export default function ChoosePharmaciesScreen() {
 
   const pins: MapPin[] = useMemo(
     () =>
-      pharmacies.flatMap((p, index) =>
-        p.latitude !== null && p.longitude !== null
-          ? [
-              {
-                id: p.id,
-                number: index + 1,
-                latitude: p.latitude,
-                longitude: p.longitude,
-                selected: selected.includes(p.id),
-              },
-            ]
-          : [],
-      ),
-    [pharmacies, selected],
+      pharmacies.flatMap((p, index) => {
+        const position =
+          p.is_demo && coords
+            ? demoPosition(p.id, coords)
+            : p.latitude !== null && p.longitude !== null
+              ? { latitude: p.latitude, longitude: p.longitude }
+              : null;
+        return position
+          ? [{ id: p.id, number: index + 1, ...position, selected: selected.includes(p.id) }]
+          : [];
+      }),
+    [pharmacies, selected, coords],
   );
 
   const send = useMutation({
-    mutationFn: () => sendToPharmacies(id, selected),
+    mutationFn: () => sendToPharmacies(id, selected, coords),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['prescriptions'] });
       void queryClient.invalidateQueries({ queryKey: ['prescription', id] });

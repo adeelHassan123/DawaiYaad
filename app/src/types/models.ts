@@ -24,26 +24,26 @@ export type DoseLog = Tables<'dose_logs'>;
 
 export type Availability = 'in_stock' | 'same_salt' | 'out';
 
+export type CorrectableField =
+  | 'medicine_name'
+  | 'strength'
+  | 'morning'
+  | 'noon'
+  | 'night'
+  | 'duration_days'
+  | 'total_qty';
+
+export type Corrections = Partial<
+  Record<CorrectableField, { from: string | number | null; to: string | number | null }>
+>;
+
 // Shape of each entry in quotes.lines (jsonb).
 export interface QuoteLine {
   item_id: string;
   availability: Availability;
   price: number | null;
   substitute_name: string | null;
-  corrections: Partial<
-    Pick<
-      PrescriptionItem,
-      | 'medicine_name'
-      | 'strength'
-      | 'form'
-      | 'morning'
-      | 'noon'
-      | 'night'
-      | 'timing'
-      | 'duration_days'
-      | 'total_qty'
-    >
-  > | null;
+  corrections: Corrections | null;
 }
 
 export type DoseSlot = 'morning' | 'noon' | 'night';
