@@ -15,7 +15,7 @@ Pharmacies sign up with their license documents and only receive requests once a
 │   ├── src/components, src/theme, src/lib, src/stores, src/types, src/i18n
 │   ├── app.config.ts
 │   └── eas.json
-├── admin-web/      React + Vite admin panel and download page (added later)
+├── admin-web/      React + Vite admin panel (/admin) and public page (/)
 ├── supabase/
 │   ├── migrations/ SQL migrations (schema, RLS, storage, realtime)
 │   ├── functions/  Edge Functions (Deno)
@@ -37,6 +37,7 @@ Pharmacies sign up with their license documents and only receive requests once a
 # from the repo root
 npm install                 # installs the Supabase CLI locally
 cd app && npm install && cd ..
+cd admin-web && npm install && cd ..
 ```
 
 Environment files:
@@ -44,6 +45,7 @@ Environment files:
 ```bash
 cp .env.example .env              # SUPABASE_PROJECT_REF
 cp app/.env.example app/.env      # EXPO_PUBLIC_SUPABASE_URL, EXPO_PUBLIC_SUPABASE_ANON_KEY
+cp admin-web/.env.example admin-web/.env   # VITE_SUPABASE_URL, VITE_SUPABASE_ANON_KEY
 ```
 
 Link the CLI to the hosted project (one time):
@@ -60,7 +62,8 @@ npx supabase link --project-ref <your-project-ref>
 | `.env` (root) | `SUPABASE_PROJECT_REF` | Used by `npm run types` |
 | `app/.env` | `EXPO_PUBLIC_SUPABASE_URL` | Project URL from Dashboard > Project Settings > API |
 | `app/.env` | `EXPO_PUBLIC_SUPABASE_ANON_KEY` | Public anon key, safe to ship in the app |
-| Shell / EAS | `EAS_PROJECT_ID` | Optional, read by `app.config.ts` once the EAS project exists |
+| `admin-web/.env` | `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY` | Same values as the app |
+| `app/eas.json` | `EXPO_PUBLIC_*` | Same values, used by cloud builds |
 | Edge Function secrets | `GEMINI_API_KEY`, `GEMINI_MODEL` | Set with `npx supabase secrets set`, never in `app/` or `admin-web/` |
 
 The service role key is only ever available inside Edge Functions (Supabase injects it). Never put it in the app or the admin website.
@@ -69,10 +72,10 @@ The service role key is only ever available inside Edge Functions (Supabase inje
 
 ```bash
 npm run db:push     # applies supabase/migrations and seed.sql to the linked project
-npm run types       # regenerates app/src/types/database.ts from the live schema
+npm run types       # regenerates src/types/database.ts in app/ and admin-web/ from the live schema
 ```
 
-`app/src/types/database.ts` is hand-written until the project is linked; `npm run types` overwrites it.
+Never edit a migration that has already been pushed; add a new one instead.
 
 To make someone an admin, run this in the Supabase SQL editor after they have signed up:
 
@@ -89,6 +92,22 @@ npm run deploy                                        # deploys every function
 npx supabase functions deploy <name> --use-api        # deploys one function
 npx supabase secrets set GEMINI_API_KEY=... GEMINI_MODEL=...
 ```
+
+Functions in use: `admin-review`, `ocr-extract` (reads the photo with Gemini), `send-request` (also schedules the demo pharmacies' automatic reply), `submit-reply`, `confirm-pickup`. Shared code lives in `supabase/functions/_shared/`. Deploy each with `--use-api --no-verify-jwt`.
+
+Demo pharmacies (marked `is_demo`) are created by a migration. They show up in every pharmacy search and reply "Verified" about 15 seconds after a request, so the whole flow can be tried alone.
+
+The gateway JWT check is turned off per function in `supabase/config.jsonc` because it doesn't support the newer JWT signing keys. Every function verifies the caller itself with `supabase/functions/_shared/auth.ts`, so keep that call at the top of any new function.
+
+## Admin website
+
+```bash
+cd admin-web
+npm run dev      # http://localhost:5173, admin panel at /admin
+npm run build    # production build in admin-web/dist
+```
+
+Only accounts whose profile role is `admin` can use `/admin`. Approve, ask-for-info and reject go through the `admin-review` Edge Function.
 
 ## Running the app
 

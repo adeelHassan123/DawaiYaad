@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -34,6 +34,9 @@ if (result.status !== 0 || !result.stdout) {
   process.exit(result.status ?? 1);
 }
 
-const out = join(root, 'app', 'src', 'types', 'database.ts');
-writeFileSync(out, result.stdout);
-console.log(`Wrote ${out}`);
+for (const project of ['app', 'admin-web']) {
+  const out = join(root, project, 'src', 'types', 'database.ts');
+  mkdirSync(dirname(out), { recursive: true });
+  writeFileSync(out, result.stdout);
+  console.log(`Wrote ${out}`);
+}

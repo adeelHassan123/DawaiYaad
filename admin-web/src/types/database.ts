@@ -252,9 +252,11 @@ export type Database = {
       }
       prescription_items: {
         Row: {
+          as_needed: boolean
           confidence: number | null
           corrected_by_pharmacist: boolean
           created_at: string
+          dose_note: string | null
           duration_days: number | null
           form: string | null
           id: string
@@ -268,9 +270,11 @@ export type Database = {
           total_qty: number | null
         }
         Insert: {
+          as_needed?: boolean
           confidence?: number | null
           corrected_by_pharmacist?: boolean
           created_at?: string
+          dose_note?: string | null
           duration_days?: number | null
           form?: string | null
           id?: string
@@ -284,9 +288,11 @@ export type Database = {
           total_qty?: number | null
         }
         Update: {
+          as_needed?: boolean
           confidence?: number | null
           corrected_by_pharmacist?: boolean
           created_at?: string
+          dose_note?: string | null
           duration_days?: number | null
           form?: string | null
           id?: string
@@ -434,6 +440,7 @@ export type Database = {
       requests: {
         Row: {
           created_at: string
+          distance_km: number | null
           expires_at: string
           id: string
           pharmacy_id: string
@@ -443,6 +450,7 @@ export type Database = {
         }
         Insert: {
           created_at?: string
+          distance_km?: number | null
           expires_at?: string
           id?: string
           pharmacy_id: string
@@ -452,6 +460,7 @@ export type Database = {
         }
         Update: {
           created_at?: string
+          distance_km?: number | null
           expires_at?: string
           id?: string
           pharmacy_id?: string
@@ -497,7 +506,7 @@ export type Database = {
           id?: string
           patient_id: string
           pharmacy_id: string
-          pickup_code: string
+          pickup_code?: string
           prescription_id: string
           qr_token?: string
           quote_id: string
@@ -581,7 +590,10 @@ export type Database = {
           rating: number
         }[]
       }
+      new_pickup_code: { Args: never; Returns: string }
+      patient_can_edit_items: { Args: { rx: string }; Returns: boolean }
       pharmacy_can_see_prescription: { Args: { rx: string }; Returns: boolean }
+      request_patient_label: { Args: { request_id: string }; Returns: string }
       resubmit_pharmacy: {
         Args: never
         Returns: {
