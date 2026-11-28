@@ -1,27 +1,20 @@
 import { Stack } from 'expo-router';
-import { useEffect } from 'react';
 
-import { supabase } from '@/lib/supabase';
+import { useRealtime } from '@/hooks/useRealtime';
 import { useAuthStore } from '@/stores/authStore';
 import type { Pharmacy } from '@/types/models';
 
 function useLivePharmacyRow(pharmacyId: string | undefined) {
   const setPharmacy = useAuthStore((s) => s.setPharmacy);
 
-  useEffect(() => {
-    if (!pharmacyId) return;
-    const channel = supabase
-      .channel(`pharmacy:${pharmacyId}`)
-      .on(
-        'postgres_changes',
-        { event: 'UPDATE', schema: 'public', table: 'pharmacies', filter: `id=eq.${pharmacyId}` },
-        (payload) => setPharmacy(payload.new as Pharmacy),
-      )
-      .subscribe();
-    return () => {
-      void supabase.removeChannel(channel);
-    };
-  }, [pharmacyId, setPharmacy]);
+  useRealtime(pharmacyId ? `pharmacy:${pharmacyId}` : null, [
+    {
+      table: 'pharmacies',
+      event: 'UPDATE',
+      filter: `id=eq.${pharmacyId}`,
+      onChange: (payload) => setPharmacy(payload.new as Pharmacy),
+    },
+  ]);
 }
 
 export default function PharmacyLayout() {

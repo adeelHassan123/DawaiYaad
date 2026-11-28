@@ -1,15 +1,13 @@
 import { useQuery } from '@tanstack/react-query';
 import { router } from 'expo-router';
-import { useState } from 'react';
-import { ActivityIndicator, Alert, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { AppHeader, Badge, Button, Card, EmptyState, Icon, Text, type BadgeTone } from '@/components';
+import { TestAlarmButtons } from '@/components/TestAlarmButtons';
 import { errorMessage } from '@/lib/errors';
 import { formatClockTime } from '@/lib/format';
-import { scheduleTestAlarm } from '@/services/alarms';
 import { loadActiveSchedules, loadHistory } from '@/services/doses';
-import { showToast } from '@/stores/bannerStore';
 import { shared, spacing, useRoleTheme } from '@/theme';
 import type { DoseStatus } from '@/types/models';
 
@@ -22,21 +20,8 @@ const STATUS: Record<DoseStatus, { label: string; tone: BadgeTone }> = {
 
 export default function AlarmsScreen() {
   const theme = useRoleTheme();
-  const [testing, setTesting] = useState(false);
   const schedules = useQuery({ queryKey: ['doses', 'schedules'], queryFn: loadActiveSchedules });
   const history = useQuery({ queryKey: ['doses', 'history'], queryFn: () => loadHistory(7) });
-
-  const test = async () => {
-    setTesting(true);
-    try {
-      const at = await scheduleTestAlarm();
-      showToast('Test alarm set', `It rings at ${formatClockTime(at.toISOString())}. Lock the phone to see it full screen.`);
-    } catch (error) {
-      Alert.alert('Could not set the test alarm', errorMessage(error));
-    } finally {
-      setTesting(false);
-    }
-  };
 
   const refreshing = schedules.isRefetching || history.isRefetching;
 
@@ -114,7 +99,7 @@ export default function AlarmsScreen() {
           );
         })}
 
-        <Button label="Test alarm in 1 minute" icon="clock" variant="secondary" onPress={() => void test()} loading={testing} />
+        <TestAlarmButtons />
 
         <Text variant="label" color={shared.textSecondary}>
           Last 7 days

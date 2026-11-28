@@ -1,6 +1,7 @@
+import Constants from 'expo-constants';
 import { router } from 'expo-router';
 import { useState } from 'react';
-import { Alert, StyleSheet, View } from 'react-native';
+import { Alert, Pressable, StyleSheet, View } from 'react-native';
 
 import { AppHeader, Badge, Button, Card, Screen, Text, TextField } from '@/components';
 import { TimeStepper } from '@/components/TimeStepper';
@@ -115,7 +116,24 @@ export default function ProfileScreen() {
         variant="secondary"
         onPress={() => router.push('/alarm-setup')}
       />
+      <Button
+        label="Alarm diagnostics"
+        icon="activity"
+        variant="ghost"
+        size="sm"
+        onPress={() => router.push('/alarm-diagnostics')}
+      />
       <Button label="Sign out" variant="danger" icon="log-out" onPress={confirmSignOut} />
+      <Pressable
+        onLongPress={() => router.push('/alarm-diagnostics')}
+        accessibilityRole="text"
+        accessibilityHint="Long press to open alarm diagnostics"
+        style={styles.version}
+      >
+        <Text variant="caption" color={shared.textMuted} align="center">
+          DawaiYaad {Constants.expoConfig?.version ?? ''}
+        </Text>
+      </Pressable>
     </Screen>
   );
 }
@@ -123,4 +141,5 @@ export default function ProfileScreen() {
 const styles = StyleSheet.create({
   headerRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   flex: { flex: 1 },
+  version: { minHeight: 44, justifyContent: 'center' },
 });

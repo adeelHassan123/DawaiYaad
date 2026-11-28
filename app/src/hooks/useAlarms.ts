@@ -6,14 +6,20 @@ import { AppState } from 'react-native';
 import { handleAlarmAction } from '@/services/alarmEvents';
 import {
   ACTION_TURN_OFF,
-  ALARM_CHANNEL,
   decodePayload,
+  isAlarmChannel,
   recordMissedDoses,
   rescheduleAll,
   type AlarmPayload,
 } from '@/services/alarms';
 
 let lastOpened: string | null = null;
+let initialCheck: Promise<boolean> = Promise.resolve(false);
+
+// Resolves once the launch-time check for a ringing alarm is done; true if it opened the alarm.
+export function initialAlarmCheck(): Promise<boolean> {
+  return initialCheck;
+}
 
 export function openAlarmScreen(notificationId: string, payload: AlarmPayload, turnOff = false) {
   const key = `${notificationId}:${turnOff}`;
@@ -29,12 +35,13 @@ export function openAlarmScreen(notificationId: string, payload: AlarmPayload, t
 export function useAlarmMaintenance(patientId: string | undefined) {
   useEffect(() => {
     if (!patientId) return;
+    const warn = (error: unknown) =>
+      console.warn('alarm maintenance failed', error instanceof Error ? error.message : error);
     const run = () => {
+      // Missed doses are recorded even if rescheduling is blocked (e.g. exact alarms turned off).
       rescheduleAll()
-        .then(recordMissedDoses)
-        .catch((error: unknown) =>
-          console.warn('alarm maintenance failed', error instanceof Error ? error.message : error),
-        );
+        .catch(warn)
+        .finally(() => void recordMissedDoses().catch(warn));
     };
     run();
     const subscription = AppState.addEventListener('change', (state) => {
@@ -44,7 +51,9 @@ export function useAlarmMaintenance(patientId: string | undefined) {
   }, [patientId]);
 }
 
-async function openRingingAlarm() {
+// The app was opened by an alarm (full-screen intent over the lock screen, a tap, or the
+// "Turn off" button), possibly from a killed process: route to the alarm screen.
+async function openRingingAlarm(): Promise<boolean> {
   const initial = await notifee.getInitialNotification();
   const initialPayload = decodePayload(initial?.notification.data);
   if (initial && initialPayload && initial.notification.id) {
@@ -53,23 +62,26 @@ async function openRingingAlarm() {
       initialPayload,
       initial.pressAction.id === ACTION_TURN_OFF,
     );
-    return;
+    return true;
   }
-  // A full-screen alarm can launch the app without counting as a press; find it on screen.
+  // A full-screen launch doesn't always count as a press; find the alarm that is still ringing.
   const displayed = await notifee.getDisplayedNotifications();
   const ringing = displayed.find(
-    (d) =>
-      d.notification.android?.channelId === ALARM_CHANNEL && decodePayload(d.notification.data),
+    (d) => isAlarmChannel(d.notification.android?.channelId) && decodePayload(d.notification.data),
   );
   const payload = decodePayload(ringing?.notification.data);
-  if (ringing?.id && payload) openAlarmScreen(ringing.id, payload);
+  if (ringing?.id && payload) {
+    openAlarmScreen(ringing.id, payload);
+    return true;
+  }
+  return false;
 }
 
 // Opens the full-screen alarm when one rings or is tapped while the app is running or launching.
 export function useAlarmRouting(enabled: boolean) {
   useEffect(() => {
     if (!enabled) return;
-    void openRingingAlarm().catch(() => undefined);
+    initialCheck = openRingingAlarm().catch(() => false);
     const subscription = AppState.addEventListener('change', (state) => {
       if (state === 'active') void openRingingAlarm().catch(() => undefined);
     });

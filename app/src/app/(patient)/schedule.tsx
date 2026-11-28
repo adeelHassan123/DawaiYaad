@@ -14,12 +14,12 @@ import {
   Toggle,
   UrduText,
 } from '@/components';
+import { TestAlarmButtons } from '@/components/TestAlarmButtons';
 import { useNow } from '@/hooks/useNow';
 import { dayPartFor, spokenLines } from '@/i18n/strings';
 import { errorMessage } from '@/lib/errors';
-import { formatClockTime } from '@/lib/format';
 import { missingRequiredPermission } from '@/services/alarmPermissions';
-import { scheduleTestAlarm } from '@/services/alarms';
+import { ExactAlarmsDisabledError } from '@/services/alarms';
 import { coursesFromAlarms, slotsFromAlarms, type CourseSpan } from '@/services/doses';
 import { buildSchedule, formatClock, parseClock, type Routine } from '@/services/scheduleParser';
 import { fetchSchedulePrescription, setSlotEnabled, startReminders } from '@/services/schedules';
@@ -75,7 +75,7 @@ export default function ScheduleScreen() {
   const queryClient = useQueryClient();
   const profile = useAuthStore((s) => s.profile);
   const [switches, setSwitches] = useState<Record<string, boolean>>({});
-  const [busy, setBusy] = useState<'start' | 'test' | null>(null);
+  const [busy, setBusy] = useState<'start' | null>(null);
   const [startedAt] = useState(() => new Date());
   const now = useNow(60_000);
 
@@ -136,19 +136,11 @@ export default function ScheduleScreen() {
       refresh();
       showToast('Reminders are on', 'Your first alarm is set. Keep the phone charged.');
     } catch (error) {
+      if (error instanceof ExactAlarmsDisabledError) {
+        router.push('/alarm-setup');
+        return;
+      }
       Alert.alert('Could not start reminders', errorMessage(error));
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  const test = async () => {
-    setBusy('test');
-    try {
-      const at = await scheduleTestAlarm();
-      showToast('Test alarm set', `It rings at ${formatClockTime(at.toISOString())}. Lock the phone to see it full screen.`);
-    } catch (error) {
-      Alert.alert('Could not set the test alarm', errorMessage(error));
     } finally {
       setBusy(null);
     }
@@ -186,15 +178,7 @@ export default function ScheduleScreen() {
               disabled={busy !== null || slots.length === 0}
             />
           ) : null}
-          <Button
-            label="Test alarm in 1 minute"
-            icon="clock"
-            variant={started ? 'primary' : 'ghost'}
-            size={started ? 'md' : 'sm'}
-            onPress={() => void test()}
-            loading={busy === 'test'}
-            disabled={busy !== null}
-          />
+          <TestAlarmButtons primary={started} />
         </>
       }
     >

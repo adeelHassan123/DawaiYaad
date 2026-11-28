@@ -1,9 +1,16 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import notifee, { AndroidNotificationSetting, AuthorizationStatus } from '@notifee/react-native';
 import Constants from 'expo-constants';
+import * as Device from 'expo-device';
 import { Linking, Platform } from 'react-native';
 
-export type PermissionKey = 'notifications' | 'exactAlarms' | 'battery' | 'fullScreen';
+export type PermissionKey =
+  | 'notifications'
+  | 'exactAlarms'
+  | 'battery'
+  | 'oemPower'
+  | 'fullScreen'
+  | 'xiaomi';
 export type PermissionStatus = 'ok' | 'fix' | 'check' | 'unsupported';
 
 export interface PermissionItem {
@@ -15,7 +22,14 @@ export interface PermissionItem {
 }
 
 export const SETUP_DONE_KEY = 'alarm-setup-done:v1';
-const FULL_SCREEN_CHECKED_KEY = 'alarm-fullscreen-checked:v1';
+// Settings Android can't report back to apps; we remember that the user has visited them.
+const VISITED_KEYS: Partial<Record<PermissionKey, string>> = {
+  fullScreen: 'alarm-fullscreen-checked:v1',
+  oemPower: 'alarm-oem-power-checked:v1',
+  xiaomi: 'alarm-xiaomi-checked:v1',
+};
+
+const packageName = Constants.expoConfig?.android?.package ?? 'com.dawaiyaad.app';
 
 async function safeGet(key: string): Promise<string | null> {
   try {
@@ -23,6 +37,16 @@ async function safeGet(key: string): Promise<string | null> {
   } catch {
     return null;
   }
+}
+
+async function visited(key: PermissionKey): Promise<boolean> {
+  const storageKey = VISITED_KEYS[key];
+  return storageKey ? (await safeGet(storageKey)) === '1' : false;
+}
+
+async function markVisited(key: PermissionKey): Promise<void> {
+  const storageKey = VISITED_KEYS[key];
+  if (storageKey) await AsyncStorage.setItem(storageKey, '1').catch(() => undefined);
 }
 
 export async function isSetupDone(): Promise<boolean> {
@@ -33,13 +57,19 @@ export async function markSetupDone(): Promise<void> {
   await AsyncStorage.setItem(SETUP_DONE_KEY, '1').catch(() => undefined);
 }
 
+export function isXiaomiFamily(): boolean {
+  const names = [Device.manufacturer, Device.brand].map((n) => (n ?? '').toLowerCase());
+  return names.some((n) => ['xiaomi', 'redmi', 'poco'].includes(n));
+}
+
 export async function checkAlarmPermissions(): Promise<PermissionItem[]> {
   const settings = await notifee.getNotificationSettings();
   const batteryOptimised = await notifee.isBatteryOptimizationEnabled().catch(() => false);
-  const fullScreenChecked = (await safeGet(FULL_SCREEN_CHECKED_KEY)) === '1';
+  const power = await notifee.getPowerManagerInfo().catch(() => null);
   const android14 = Platform.OS === 'android' && Number(Platform.Version) >= 34;
+  const xiaomi = isXiaomiFamily();
 
-  return [
+  const items: PermissionItem[] = [
     {
       key: 'notifications',
       title: 'Notifications',
@@ -49,8 +79,8 @@ export async function checkAlarmPermissions(): Promise<PermissionItem[]> {
     },
     {
       key: 'exactAlarms',
-      title: 'Alarms on time',
-      reason: 'Lets the alarm ring at the exact dose time instead of minutes later.',
+      title: 'Alarms & reminders',
+      reason: 'Lets Android ring the alarm at the exact dose time, even with the app closed.',
       status:
         settings.android.alarm === AndroidNotificationSetting.DISABLED
           ? 'fix'
@@ -62,18 +92,45 @@ export async function checkAlarmPermissions(): Promise<PermissionItem[]> {
     {
       key: 'battery',
       title: 'Battery saver off for DawaiYaad',
-      reason: 'Some phones stop alarms to save battery. Turning this off keeps reminders reliable.',
+      reason: 'Some phones stop alarms to save battery. Choose "Don\'t optimise" or "Unrestricted".',
       status: batteryOptimised ? 'fix' : 'ok',
       required: false,
     },
-    {
-      key: 'fullScreen',
-      title: 'Full-screen alarms',
-      reason: 'Shows the alarm over the lock screen, like a clock alarm. Needed on Android 14 and newer.',
-      status: android14 ? (fullScreenChecked ? 'ok' : 'check') : 'unsupported',
-      required: false,
-    },
   ];
+
+  // Only phones whose maker adds its own background limits report a settings screen here.
+  if (power?.activity) {
+    items.push({
+      key: 'oemPower',
+      title: `${power.manufacturer ?? 'Phone'} power settings`,
+      reason: 'Allow Autostart / No restrictions so alarms ring when the app is closed.',
+      status: (await visited('oemPower')) ? 'ok' : 'check',
+      required: false,
+    });
+  }
+
+  items.push({
+    key: 'fullScreen',
+    title: 'Full screen alarms',
+    reason: android14
+      ? 'Shows the alarm over the lock screen, like a clock alarm. Turn on "Allow full screen notifications" for DawaiYaad.'
+      : 'Shows the alarm over the lock screen. Already allowed on this Android version.',
+    status: android14 ? ((await visited('fullScreen')) ? 'ok' : 'check') : 'unsupported',
+    required: false,
+  });
+
+  if (xiaomi) {
+    items.push({
+      key: 'xiaomi',
+      title: 'Xiaomi, Redmi and POCO phones',
+      reason:
+        'In Other permissions, turn on "Show on Lock screen" and "Display pop-up windows while running in the background", or the alarm stays hidden behind the lock screen.',
+      status: (await visited('xiaomi')) ? 'ok' : 'check',
+      required: false,
+    });
+  }
+
+  return items;
 }
 
 export async function missingRequiredPermission(): Promise<boolean> {
@@ -85,7 +142,19 @@ export async function missingRequiredPermission(): Promise<boolean> {
   }
 }
 
+async function sendIntentOrAppSettings(
+  action: string,
+  extras: { key: string; value: string }[] = [],
+): Promise<void> {
+  try {
+    await Linking.sendIntent(action, extras);
+  } catch {
+    await Linking.openSettings();
+  }
+}
+
 export async function fixPermission(key: PermissionKey): Promise<void> {
+  await markVisited(key);
   switch (key) {
     case 'notifications': {
       const settings = await notifee.requestPermission();
@@ -100,18 +169,21 @@ export async function fixPermission(key: PermissionKey): Promise<void> {
     case 'battery':
       await notifee.openBatteryOptimizationSettings();
       return;
-    case 'fullScreen': {
-      // Android can't report this setting to apps, so remember that the user has visited it.
-      await AsyncStorage.setItem(FULL_SCREEN_CHECKED_KEY, '1').catch(() => undefined);
-      const packageName = Constants.expoConfig?.android?.package ?? 'com.dawaiyaad.app';
-      try {
-        await Linking.sendIntent('android.settings.MANAGE_APP_USE_FULL_SCREEN_INTENT', [
-          { key: 'android.provider.extra.APP_PACKAGE', value: packageName },
-        ]);
-      } catch {
-        await Linking.openSettings();
-      }
+    case 'oemPower':
+      await notifee.openPowerManagerSettings();
       return;
-    }
+    case 'fullScreen':
+      // Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT. React Native can't attach the
+      // "package:" data, so Android opens the full-screen list; DawaiYaad is in it.
+      await sendIntentOrAppSettings('android.settings.MANAGE_APP_USE_FULL_SCREEN_INTENT', [
+        { key: 'android.provider.extra.APP_PACKAGE', value: packageName },
+      ]);
+      return;
+    case 'xiaomi':
+      // MIUI / HyperOS "Other permissions" screen for this app; falls back to app info.
+      await sendIntentOrAppSettings('miui.intent.action.APP_PERM_EDITOR', [
+        { key: 'extra_pkgname', value: packageName },
+      ]);
+      return;
   }
 }

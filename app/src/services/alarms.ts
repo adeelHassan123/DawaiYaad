@@ -1,5 +1,7 @@
-// Schedules dose alarms with Notifee. Alarms are rebuilt from the database each time
-// (rolling 7-day window) and use deterministic ids, so rescheduling never duplicates.
+// Schedules dose alarms with Notifee. Android's AlarmManager fires them (SET_ALARM_CLOCK, exempt
+// from Doze) and the notification itself rings, so alarms work with the app closed and the phone
+// locked. Alarms are rebuilt from the database each time (rolling 7-day window) and use
+// deterministic ids, so rescheduling never duplicates.
 
 import notifee, {
   AlarmType,
@@ -8,6 +10,7 @@ import notifee, {
   AndroidNotificationSetting,
   AndroidVisibility,
   TriggerType,
+  type AndroidChannel,
   type Notification,
 } from '@notifee/react-native';
 
@@ -26,11 +29,17 @@ import {
 } from './doses';
 import { formatClock, slotKey } from './scheduleParser';
 
-export const ALARM_CHANNEL = 'dose-alarms';
+// Channel settings (sound, importance) are fixed once created, so changes need a new id.
+export const ALARM_CHANNEL = 'dose-alarms-v2';
+const OLD_CHANNELS = ['dose-alarms'];
+const DAY_PARTS: readonly DayPart[] = ['morning', 'afternoon', 'evening', 'night'];
+// Android's own default alarm tone, used when no recorded clip is in the build.
+const DEFAULT_ALARM_SOUND_URI = 'content://settings/system/alarm_alert';
+
 const WINDOW_DAYS = 7;
 const SNOOZE_MS = 5 * 60_000;
 const MISSED_AFTER_MS = 30 * 60_000;
-const RING_FOR_MS = 10 * 60_000;
+const RING_FOR_MS = 2 * 60_000;
 const DOSE_PREFIX = 'dose_';
 const SNOOZE_PREFIX = 'snooze_';
 const TEST_PREFIX = 'test_';
@@ -38,6 +47,12 @@ const TEST_PREFIX = 'test_';
 export const ACTION_TAKEN = 'taken';
 export const ACTION_SNOOZE = 'snooze';
 export const ACTION_TURN_OFF = 'turn_off';
+
+export class ExactAlarmsDisabledError extends Error {
+  constructor() {
+    super('Allow "Alarms & reminders" for DawaiYaad so alarms ring on time.');
+  }
+}
 
 export interface AlarmDose {
   name: string;
@@ -71,22 +86,54 @@ export function decodePayload(data: Record<string, unknown> | undefined): AlarmP
   }
 }
 
-function channelSound(): string {
-  return hasClip('alarm_generic') ? 'alarm_generic' : 'default';
+export function isAlarmChannel(channelId: string | undefined): boolean {
+  return Boolean(channelId?.startsWith(ALARM_CHANNEL));
 }
 
-export async function ensureAlarmChannel(): Promise<void> {
-  await notifee.createChannel({
-    id: ALARM_CHANNEL,
-    name: 'Medicine alarms',
-    description: 'Rings at each dose time',
+// One channel per recorded Urdu clip (the notification sound is set by its channel on Android 8+),
+// plus the base channel with the generic clip or the phone's alarm tone.
+function channelIdFor(dayPart: DayPart): string {
+  return hasClip(`alarm_${dayPart}`) ? `${ALARM_CHANNEL}-${dayPart}` : ALARM_CHANNEL;
+}
+
+function channelConfigs(): AndroidChannel[] {
+  const common = {
     importance: AndroidImportance.HIGH,
     visibility: AndroidVisibility.PUBLIC,
     vibration: true,
     vibrationPattern: [300, 700, 300, 700],
-    sound: channelSound(),
     bypassDnd: true,
+  };
+  const base: AndroidChannel = {
+    ...common,
+    id: ALARM_CHANNEL,
+    name: 'Medicine alarms',
+    description: 'Rings at each dose time',
+    ...(hasClip('alarm_generic') ? { sound: 'alarm_generic' } : { soundURI: DEFAULT_ALARM_SOUND_URI }),
+  };
+  const voiced = DAY_PARTS.filter((part) => hasClip(`alarm_${part}`)).map(
+    (part): AndroidChannel => ({
+      ...common,
+      id: `${ALARM_CHANNEL}-${part}`,
+      name: `Medicine alarms (${part}, Urdu voice)`,
+      description: `Rings with the ${part} Urdu voice clip`,
+      sound: `alarm_${part}`,
+    }),
+  );
+  return [base, ...voiced];
+}
+
+let channelsReady: Promise<void> | null = null;
+
+export function ensureAlarmChannel(): Promise<void> {
+  channelsReady ??= (async () => {
+    for (const id of OLD_CHANNELS) await notifee.deleteChannel(id).catch(() => undefined);
+    await notifee.createChannels(channelConfigs());
+  })().catch((error: unknown) => {
+    channelsReady = null;
+    throw error;
   });
+  return channelsReady;
 }
 
 const DAY_PART_TITLE: Record<DayPart, string> = {
@@ -97,23 +144,25 @@ const DAY_PART_TITLE: Record<DayPart, string> = {
 };
 
 function buildNotification(id: string, payload: AlarmPayload): Notification {
-  const lines = payload.doses.map((d) => `${d.name} · ${d.amount}`);
+  const channelId = channelIdFor(payload.dayPart);
   return {
     id,
     title: DAY_PART_TITLE[payload.dayPart],
-    body: lines.join('\n'),
+    body: payload.doses.map((d) => `${d.name} · ${d.amount}`).join('\n'),
     data: encodePayload(payload),
     android: {
-      channelId: ALARM_CHANNEL,
+      channelId,
       category: AndroidCategory.ALARM,
       importance: AndroidImportance.HIGH,
       visibility: AndroidVisibility.PUBLIC,
-      sound: channelSound(),
+      // Insistent: the channel's sound and vibration repeat until an action or the timeout.
       loopSound: true,
       ongoing: true,
       autoCancel: false,
       lightUpScreen: true,
       timeoutAfter: RING_FOR_MS,
+      showTimestamp: true,
+      // The app opens on launch and routes to the alarm screen using this notification's data.
       pressAction: { id: 'default', launchActivity: 'default' },
       fullScreenAction: { id: 'default', launchActivity: 'default' },
       actions: [
@@ -125,21 +174,19 @@ function buildNotification(id: string, payload: AlarmPayload): Notification {
   };
 }
 
-// Exact alarms need a permission on Android 12+; fall back to an inexact one rather than failing.
+export async function exactAlarmsAllowed(): Promise<boolean> {
+  const settings = await notifee.getNotificationSettings();
+  return settings.android.alarm !== AndroidNotificationSetting.DISABLED;
+}
+
+// Alarm-clock alarms only: no silent fallback to inexact timing.
 async function scheduleAt(notification: Notification, timestamp: number): Promise<void> {
-  try {
-    await notifee.createTriggerNotification(notification, {
-      type: TriggerType.TIMESTAMP,
-      timestamp,
-      alarmManager: { type: AlarmType.SET_EXACT_AND_ALLOW_WHILE_IDLE },
-    });
-  } catch {
-    await notifee.createTriggerNotification(notification, {
-      type: TriggerType.TIMESTAMP,
-      timestamp,
-      alarmManager: { type: AlarmType.SET_AND_ALLOW_WHILE_IDLE },
-    });
-  }
+  if (!(await exactAlarmsAllowed())) throw new ExactAlarmsDisabledError();
+  await notifee.createTriggerNotification(notification, {
+    type: TriggerType.TIMESTAMP,
+    timestamp,
+    alarmManager: { type: AlarmType.SET_ALARM_CLOCK },
+  });
 }
 
 function payloadFor(group: DoseGroup): AlarmPayload {
@@ -183,6 +230,8 @@ async function rescheduleNow(): Promise<void> {
     return;
   }
   await ensureAlarmChannel();
+  // Leave whatever is scheduled alone; the walkthrough asks for the permission.
+  if (!(await exactAlarmsAllowed())) throw new ExactAlarmsDisabledError();
 
   const now = new Date();
   const until = new Date(now.getTime() + WINDOW_DAYS * 24 * 60 * 60 * 1000);
@@ -213,6 +262,11 @@ export function rescheduleAll(): Promise<void> {
 
 export async function cancelAllAlarms(): Promise<void> {
   await cancelByPrefix([DOSE_PREFIX, SNOOZE_PREFIX, TEST_PREFIX]);
+}
+
+// Stops the ringing notification (and its looping sound).
+export async function stopRinging(notificationId: string | undefined): Promise<void> {
+  if (notificationId) await notifee.cancelNotification(notificationId).catch(() => undefined);
 }
 
 export async function snooze(payload: AlarmPayload): Promise<Date> {
@@ -253,10 +307,10 @@ const SAMPLE_DOSE: AlarmDose = {
   note: null,
 };
 
-// A real alarm one minute from now, using the next scheduled slot's medicines when there are any.
-export async function scheduleTestAlarm(): Promise<Date> {
+// A real alarm `delayMs` from now, using the next scheduled slot's medicines when there are any.
+export async function scheduleTestAlarm(delayMs = 60_000): Promise<Date> {
   await ensureAlarmChannel();
-  const at = new Date(Date.now() + 60_000);
+  const at = new Date(Date.now() + delayMs);
   let doses: AlarmDose[] = [SAMPLE_DOSE];
   if (await signedIn()) {
     try {
@@ -282,9 +336,4 @@ export async function scheduleTestAlarm(): Promise<Date> {
   };
   await scheduleAt(buildNotification(`${TEST_PREFIX}${at.getTime()}`, payload), at.getTime());
   return at;
-}
-
-export async function exactAlarmsAllowed(): Promise<boolean> {
-  const settings = await notifee.getNotificationSettings();
-  return settings.android.alarm !== AndroidNotificationSetting.DISABLED;
 }

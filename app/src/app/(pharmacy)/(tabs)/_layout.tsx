@@ -4,7 +4,7 @@ import { useEffect } from 'react';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { tabIcon, tabScreenOptions } from '@/components/tabOptions';
-import { supabase } from '@/lib/supabase';
+import { useRealtime } from '@/hooks/useRealtime';
 import { ensureNotifications, notify } from '@/services/notify';
 import { patientLabel } from '@/services/pharmacyInbox';
 import { useAuthStore } from '@/stores/authStore';
@@ -13,55 +13,40 @@ import { useRoleTheme } from '@/theme';
 // Keeps the inbox fresh and announces new requests while any pharmacy tab is open.
 function usePharmacyLiveUpdates(pharmacyId: string | undefined) {
   const queryClient = useQueryClient();
+  const refresh = () => void queryClient.invalidateQueries({ queryKey: ['inbox', pharmacyId] });
 
   useEffect(() => {
-    if (!pharmacyId) return;
-    void ensureNotifications();
-    const refresh = () => void queryClient.invalidateQueries({ queryKey: ['inbox', pharmacyId] });
+    if (pharmacyId) void ensureNotifications();
+  }, [pharmacyId]);
 
-    const channel = supabase
-      .channel(`pharmacy-inbox:${pharmacyId}`)
-      .on(
-        'postgres_changes',
-        { event: 'INSERT', schema: 'public', table: 'requests', filter: `pharmacy_id=eq.${pharmacyId}` },
-        (payload) => {
-          refresh();
-          const requestId = (payload.new as { id: string }).id;
-          patientLabel(requestId)
-            .catch(() => 'a patient')
-            .then((label) =>
-              notify(`New prescription from ${label}`, 'Open DawaiYaad to verify it and reply.'),
-            );
-        },
-      )
-      .on(
-        'postgres_changes',
-        { event: 'UPDATE', schema: 'public', table: 'requests', filter: `pharmacy_id=eq.${pharmacyId}` },
-        refresh,
-      )
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'quotes' }, refresh)
-      .on(
-        'postgres_changes',
-        {
-          event: '*',
-          schema: 'public',
-          table: 'reservations',
-          filter: `pharmacy_id=eq.${pharmacyId}`,
-        },
-        (payload) => {
-          refresh();
-          if (payload.eventType === 'INSERT') {
-            const code = (payload.new as { pickup_code?: string }).pickup_code;
-            void notify('New reservation', code ? `Pickup code ${code}` : undefined);
-          }
-        },
-      )
-      .subscribe();
-
-    return () => {
-      void supabase.removeChannel(channel);
-    };
-  }, [pharmacyId, queryClient]);
+  useRealtime(pharmacyId ? `pharmacy-inbox:${pharmacyId}` : null, [
+    {
+      table: 'requests',
+      filter: pharmacyId ? `pharmacy_id=eq.${pharmacyId}` : undefined,
+      onChange: (payload) => {
+        refresh();
+        if (payload.eventType !== 'INSERT') return;
+        const requestId = (payload.new as { id: string }).id;
+        patientLabel(requestId)
+          .catch(() => 'a patient')
+          .then((label) =>
+            notify(`New prescription from ${label}`, 'Open DawaiYaad to verify it and reply.'),
+          );
+      },
+    },
+    { table: 'quotes', onChange: refresh },
+    {
+      table: 'reservations',
+      filter: pharmacyId ? `pharmacy_id=eq.${pharmacyId}` : undefined,
+      onChange: (payload) => {
+        refresh();
+        if (payload.eventType === 'INSERT') {
+          const code = (payload.new as { pickup_code?: string }).pickup_code;
+          void notify('New reservation', code ? `Pickup code ${code}` : undefined);
+        }
+      },
+    },
+  ]);
 }
 
 export default function PharmacyTabsLayout() {

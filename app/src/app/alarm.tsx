@@ -1,4 +1,3 @@
-import notifee from '@notifee/react-native';
 import { createAudioPlayer, setAudioModeAsync, type AudioPlayer } from 'expo-audio';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
@@ -11,7 +10,7 @@ import { alarmActions, dayPartFor, spokenLines } from '@/i18n/strings';
 import { clipFor, rawResourceUri } from '@/lib/alarmClips';
 import { errorMessage } from '@/lib/errors';
 import { formatClockTime } from '@/lib/format';
-import { rescheduleAll, snooze, type AlarmPayload } from '@/services/alarms';
+import { rescheduleAll, snooze, stopRinging, type AlarmPayload } from '@/services/alarms';
 import { logDoses } from '@/services/doses';
 import { rolePalettes, radii, shared, spacing } from '@/theme';
 
@@ -38,7 +37,8 @@ function parsePayload(raw: string | undefined): AlarmPayload {
   }
 }
 
-// Plays the time-of-day voice clip on a loop and vibrates until stopped.
+// Only used when the screen is opened without a ringing notification (e.g. a preview); when a
+// notification is ringing, its own looping sound is the alarm and this stays silent.
 function useAlarmSound(enabled: boolean, clip: string | null) {
   const player = useRef<AudioPlayer | null>(null);
 
@@ -46,7 +46,11 @@ function useAlarmSound(enabled: boolean, clip: string | null) {
     if (!enabled) return;
     Vibration.vibrate([0, 700, 500], true);
     if (clip) {
-      void setAudioModeAsync({ playsInSilentMode: true, interruptionMode: 'doNotMix' }).catch(() => undefined);
+      void setAudioModeAsync({
+        playsInSilentMode: true,
+        shouldPlayInBackground: true,
+        interruptionMode: 'doNotMix',
+      }).catch(() => undefined);
       try {
         const p = createAudioPlayer({ uri: rawResourceUri(clip) });
         p.loop = true;
@@ -98,18 +102,12 @@ export default function AlarmScreen() {
   const clip = clipFor(payload.dayPart);
   const notificationId = params.notificationId;
 
-  // With our own clip available, silence the notification and play the voice here instead;
-  // otherwise leave the notification's alarm sound ringing until an action is chosen.
-  useEffect(() => {
-    if (notificationId && clip) void notifee.cancelNotification(notificationId).catch(() => undefined);
-  }, [notificationId, clip]);
-
-  const stopSound = useAlarmSound(phase === 'ringing', clip);
+  const stopSound = useAlarmSound(phase === 'ringing' && !notificationId, clip);
   const line = spokenLines[payload.dayPart];
 
   const finish = async (message: string) => {
     stopSound();
-    if (notificationId) await notifee.cancelNotification(notificationId).catch(() => undefined);
+    await stopRinging(notificationId);
     setConfirmation(message);
     setPhase('done');
     void rescheduleAll().catch(() => undefined);
@@ -143,6 +141,13 @@ export default function AlarmScreen() {
       if (!payload.test) await logDoses(payload.alarmIds, payload.scheduledAt, 'skipped', reason);
       return 'Alarm turned off. This dose is marked as skipped.';
     });
+
+  // Choosing "Turn off" is an action too: stop the ringing before asking why.
+  const turnOff = () => {
+    stopSound();
+    void stopRinging(notificationId);
+    setPhase('reason');
+  };
 
   const goHome = () => router.replace('/home');
   const time = new Date(now).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
@@ -178,7 +183,7 @@ export default function AlarmScreen() {
           <View style={styles.actions}>
             <ActionButton en={alarmActions.taken.en} ur={alarmActions.taken.ur} onPress={() => void taken()} disabled={busy} />
             <ActionButton en={alarmActions.snooze.en} ur={alarmActions.snooze.ur} onPress={() => void later()} disabled={busy} />
-            <ActionButton en={alarmActions.turnOff.en} ur={alarmActions.turnOff.ur} onPress={() => setPhase('reason')} disabled={busy} />
+            <ActionButton en={alarmActions.turnOff.en} ur={alarmActions.turnOff.ur} onPress={turnOff} disabled={busy} />
           </View>
         ) : null}
 

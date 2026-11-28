@@ -2,7 +2,8 @@ import { useQueryClient } from '@tanstack/react-query';
 import { router, Stack } from 'expo-router';
 import { useEffect } from 'react';
 
-import { useAlarmMaintenance, useAlarmRouting } from '@/hooks/useAlarms';
+import { initialAlarmCheck, useAlarmMaintenance, useAlarmRouting } from '@/hooks/useAlarms';
+import { useRealtime } from '@/hooks/useRealtime';
 import { supabase } from '@/lib/supabase';
 import { isSetupDone } from '@/services/alarmPermissions';
 import { ensureNotifications, notify } from '@/services/notify';
@@ -13,12 +14,14 @@ function usePatientLiveUpdates(patientId: string | undefined) {
   const queryClient = useQueryClient();
 
   useEffect(() => {
-    if (!patientId) return;
-    void ensureNotifications();
+    if (patientId) void ensureNotifications();
+  }, [patientId]);
 
-    const channel = supabase
-      .channel(`patient-updates:${patientId}`)
-      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'quotes' }, (payload) => {
+  useRealtime(patientId ? `patient-updates:${patientId}` : null, [
+    {
+      table: 'quotes',
+      event: 'INSERT',
+      onChange: (payload) => {
         const quote = payload.new as { request_id: string; verdict: string };
         void (async () => {
           const { data } = await supabase
@@ -37,27 +40,27 @@ function usePatientLiveUpdates(patientId: string | undefined) {
             await notify(`Verified by ${name}`, 'A licensed pharmacist checked your prescription.');
           }
         })();
-      })
-      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'requests' }, (payload) => {
+      },
+    },
+    {
+      table: 'requests',
+      event: 'UPDATE',
+      onChange: (payload) => {
         const request = payload.new as { prescription_id: string };
         void queryClient.invalidateQueries({ queryKey: ['replies', request.prescription_id] });
-      })
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'reservations', filter: `patient_id=eq.${patientId}` },
-        (payload) => {
-          const reservation = payload.new as { prescription_id?: string; status?: string };
-          if (!reservation.prescription_id) return;
-          void queryClient.invalidateQueries({ queryKey: ['reservation', reservation.prescription_id] });
-          void queryClient.invalidateQueries({ queryKey: ['prescriptions'] });
-        },
-      )
-      .subscribe();
-
-    return () => {
-      void supabase.removeChannel(channel);
-    };
-  }, [patientId, queryClient]);
+      },
+    },
+    {
+      table: 'reservations',
+      filter: patientId ? `patient_id=eq.${patientId}` : undefined,
+      onChange: (payload) => {
+        const reservation = payload.new as { prescription_id?: string };
+        if (!reservation.prescription_id) return;
+        void queryClient.invalidateQueries({ queryKey: ['reservation', reservation.prescription_id] });
+        void queryClient.invalidateQueries({ queryKey: ['prescriptions'] });
+      },
+    },
+  ]);
 }
 
 // First patient sign-in on this phone: walk through the alarm permissions once.
@@ -65,8 +68,9 @@ function useFirstRunAlarmSetup(patientId: string | undefined) {
   useEffect(() => {
     if (!patientId) return;
     let active = true;
-    isSetupDone().then((done) => {
-      if (active && !done) router.push('/alarm-setup');
+    // Never cover an alarm that launched the app.
+    Promise.all([isSetupDone(), initialAlarmCheck()]).then(([done, alarmOpened]) => {
+      if (active && !done && !alarmOpened) router.push('/alarm-setup');
     });
     return () => {
       active = false;

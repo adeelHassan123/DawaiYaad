@@ -42,6 +42,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       'android.permission.ACCESS_COARSE_LOCATION',
       'android.permission.POST_NOTIFICATIONS',
       'android.permission.SCHEDULE_EXACT_ALARM',
+      // Granted automatically on Android 13+ for alarm-style apps, so dose alarms stay exact.
+      'android.permission.USE_EXACT_ALARM',
       'android.permission.USE_FULL_SCREEN_INTENT',
       'android.permission.WAKE_LOCK',
       'android.permission.RECEIVE_BOOT_COMPLETED',
@@ -96,6 +98,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       {
         microphonePermission: false,
         recordAudioAndroid: false,
+        enableBackgroundPlayback: true,
       },
     ],
     [
