@@ -1,3 +1,4 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { Session } from '@supabase/supabase-js';
 import { create } from 'zustand';
 
@@ -5,6 +6,33 @@ import { supabase } from '@/lib/supabase';
 import { cancelAllAlarms } from '@/services/alarms';
 import { fetchMyPharmacy } from '@/services/pharmacy';
 import type { Pharmacy, Profile, UserRole } from '@/types/models';
+
+const AUTH_CACHE_PREFIX = 'auth-cache:v1:';
+
+interface CachedAccount {
+  profile: Profile;
+  pharmacy: Pharmacy | null;
+}
+
+async function readCachedAccount(userId: string): Promise<CachedAccount | null> {
+  try {
+    const raw = await AsyncStorage.getItem(`${AUTH_CACHE_PREFIX}${userId}`);
+    return raw ? (JSON.parse(raw) as CachedAccount) : null;
+  } catch {
+    return null;
+  }
+}
+
+async function writeCachedAccount(userId: string, profile: Profile, pharmacy: Pharmacy | null): Promise<void> {
+  await AsyncStorage.setItem(`${AUTH_CACHE_PREFIX}${userId}`, JSON.stringify({ profile, pharmacy })).catch(
+    () => undefined,
+  );
+}
+
+async function clearCachedAccount(userId: string | undefined): Promise<void> {
+  if (!userId) return;
+  await AsyncStorage.removeItem(`${AUTH_CACHE_PREFIX}${userId}`).catch(() => undefined);
+}
 
 interface AuthState {
   session: Session | null;
@@ -70,20 +98,33 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   previewRole: null,
   setPreviewRole: (role) => set({ previewRole: __DEV__ ? role : null }),
   setAuth: (session, profile, pharmacy) => set({ session, profile, pharmacy, initialized: true }),
-  setProfile: (profile) => set({ profile }),
-  setPharmacy: (pharmacy) => set({ pharmacy }),
+  setProfile: (profile) => {
+    set({ profile });
+    void writeCachedAccount(profile.id, profile, get().pharmacy);
+  },
+  setPharmacy: (pharmacy) => {
+    set({ pharmacy });
+    const profile = get().profile;
+    if (profile) void writeCachedAccount(profile.id, profile, pharmacy);
+  },
   refreshProfile: async () => {
     const { session } = get();
     if (!session) return;
-    set({ profile: await loadProfile(session) });
+    const profile = await loadProfile(session);
+    set({ profile });
+    void writeCachedAccount(profile.id, profile, get().pharmacy);
   },
   refreshPharmacy: async () => {
     const { profile } = get();
     if (!profile || profile.role !== 'pharmacy') return;
-    set({ pharmacy: await fetchMyPharmacy(profile.id) });
+    const pharmacy = await fetchMyPharmacy(profile.id);
+    set({ pharmacy });
+    void writeCachedAccount(profile.id, profile, pharmacy);
   },
   signOut: async () => {
+    const userId = get().session?.user.id ?? get().profile?.id;
     set({ previewRole: null });
+    await clearCachedAccount(userId);
     // Alarms belong to this account; don't keep ringing after sign-out.
     await cancelAllAlarms().catch(() => undefined);
     await supabase.auth.signOut();
@@ -95,9 +136,21 @@ export function useEffectiveRole(): UserRole | null {
 }
 
 async function applySession(session: Session | null) {
-  const profile = session ? await loadProfile(session) : null;
-  const pharmacy = profile ? await loadPharmacy(profile) : null;
+  if (!session) {
+    useAuthStore.getState().setAuth(null, null, null);
+    return;
+  }
+  // Initialize immediately from local cache so alarm launches never block on network/Doze.
+  const cached = await readCachedAccount(session.user.id);
+  useAuthStore
+    .getState()
+    .setAuth(session, cached?.profile ?? fallbackProfile(session), cached?.pharmacy ?? null);
+
+  const profile = await loadProfile(session);
+  const pharmacy = await loadPharmacy(profile);
+  if (useAuthStore.getState().session?.user.id !== session.user.id) return;
   useAuthStore.getState().setAuth(session, profile, pharmacy);
+  void writeCachedAccount(session.user.id, profile, pharmacy);
 }
 
 export function startAuthListener(): () => void {

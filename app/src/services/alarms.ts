@@ -30,9 +30,13 @@ import {
 import { formatClock, slotKey } from './scheduleParser';
 
 // Channel settings (sound, importance) are fixed once created, so changes need a new id.
-export const ALARM_CHANNEL = 'dose-alarms-v2';
-const OLD_CHANNELS = ['dose-alarms'];
+export const ALARM_CHANNEL = 'dose-alarms-v3';
 const DAY_PARTS: readonly DayPart[] = ['morning', 'afternoon', 'evening', 'night'];
+const OLD_CHANNELS = [
+  'dose-alarms',
+  'dose-alarms-v2',
+  ...DAY_PARTS.map((part) => `dose-alarms-v2-${part}`),
+];
 // Android's own default alarm tone, used when no recorded clip is in the build.
 const DEFAULT_ALARM_SOUND_URI = 'content://settings/system/alarm_alert';
 
@@ -96,6 +100,11 @@ function channelIdFor(dayPart: DayPart): string {
   return hasClip(`alarm_${dayPart}`) ? `${ALARM_CHANNEL}-${dayPart}` : ALARM_CHANNEL;
 }
 
+function channelSoundFor(dayPart: DayPart): string {
+  if (hasClip(`alarm_${dayPart}`)) return `alarm_${dayPart}`;
+  return hasClip('alarm_generic') ? 'alarm_generic' : DEFAULT_ALARM_SOUND_URI;
+}
+
 function channelConfigs(): AndroidChannel[] {
   const common = {
     importance: AndroidImportance.HIGH,
@@ -109,7 +118,7 @@ function channelConfigs(): AndroidChannel[] {
     id: ALARM_CHANNEL,
     name: 'Medicine alarms',
     description: 'Rings at each dose time',
-    ...(hasClip('alarm_generic') ? { sound: 'alarm_generic' } : { soundURI: DEFAULT_ALARM_SOUND_URI }),
+    sound: hasClip('alarm_generic') ? 'alarm_generic' : DEFAULT_ALARM_SOUND_URI,
   };
   const voiced = DAY_PARTS.filter((part) => hasClip(`alarm_${part}`)).map(
     (part): AndroidChannel => ({
@@ -152,6 +161,7 @@ function buildNotification(id: string, payload: AlarmPayload): Notification {
     data: encodePayload(payload),
     android: {
       channelId,
+      sound: channelSoundFor(payload.dayPart),
       category: AndroidCategory.ALARM,
       importance: AndroidImportance.HIGH,
       visibility: AndroidVisibility.PUBLIC,
@@ -182,6 +192,7 @@ export async function exactAlarmsAllowed(): Promise<boolean> {
 // Alarm-clock alarms only: no silent fallback to inexact timing.
 async function scheduleAt(notification: Notification, timestamp: number): Promise<void> {
   if (!(await exactAlarmsAllowed())) throw new ExactAlarmsDisabledError();
+  if (timestamp <= Date.now()) return;
   await notifee.createTriggerNotification(notification, {
     type: TriggerType.TIMESTAMP,
     timestamp,
@@ -245,6 +256,20 @@ async function rescheduleNow(): Promise<void> {
     if (pending.length === 0) continue;
     desired.set(`${DOSE_PREFIX}${group.key}`, { ...group, doses: pending });
   }
+
+  const enabledIds = new Set(entries.map((e) => e.id));
+  const pendingTriggers = await notifee.getTriggerNotifications();
+  const staleSnoozes = pendingTriggers
+    .filter((t) => {
+      const id = t.notification.id;
+      if (!id?.startsWith(SNOOZE_PREFIX)) return false;
+      const p = decodePayload(t.notification.data);
+      if (!p || p.test) return false;
+      return p.alarmIds.every((aid) => !enabledIds.has(aid) || logged.has(logKey(aid, p.scheduledAt)));
+    })
+    .map((t) => t.notification.id)
+    .filter((id): id is string => Boolean(id));
+  if (staleSnoozes.length > 0) await notifee.cancelTriggerNotifications(staleSnoozes);
 
   await cancelByPrefix([DOSE_PREFIX], new Set(desired.keys()));
   for (const [id, group] of desired) {

@@ -31,6 +31,7 @@ function usePatientLiveUpdates(patientId: string | undefined) {
             .maybeSingle();
           if (!data) return;
           void queryClient.invalidateQueries({ queryKey: ['replies', data.prescription_id] });
+          void queryClient.invalidateQueries({ queryKey: ['prescription', data.prescription_id] });
           void queryClient.invalidateQueries({ queryKey: ['prescriptions'] });
           const pharmacy = Array.isArray(data.pharmacy) ? data.pharmacy[0] : data.pharmacy;
           const name = pharmacy?.name ?? 'a pharmacy';
@@ -57,6 +58,7 @@ function usePatientLiveUpdates(patientId: string | undefined) {
         const reservation = payload.new as { prescription_id?: string };
         if (!reservation.prescription_id) return;
         void queryClient.invalidateQueries({ queryKey: ['reservation', reservation.prescription_id] });
+        void queryClient.invalidateQueries({ queryKey: ['prescription', reservation.prescription_id] });
         void queryClient.invalidateQueries({ queryKey: ['prescriptions'] });
       },
     },

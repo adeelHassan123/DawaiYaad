@@ -45,12 +45,17 @@ export async function createScannedPrescription(patientId: string, localUri: str
   if (error) throw error;
 
   const path = `${patientId}/${rx.id}.jpg`;
-  await uploadJpeg('prescriptions', path, image.base64);
-  const { error: updateError } = await supabase
-    .from('prescriptions')
-    .update({ image_path: path })
-    .eq('id', rx.id);
-  if (updateError) throw updateError;
+  try {
+    await uploadJpeg('prescriptions', path, image.base64);
+    const { error: updateError } = await supabase
+      .from('prescriptions')
+      .update({ image_path: path })
+      .eq('id', rx.id);
+    if (updateError) throw updateError;
+  } catch (err) {
+    await supabase.from('prescriptions').delete().eq('id', rx.id);
+    throw err;
+  }
   return rx.id;
 }
 

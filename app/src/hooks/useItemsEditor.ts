@@ -43,11 +43,14 @@ export function useItemsEditor(prescriptionId: string, initialItems: Prescriptio
       await updateItem(id, patch);
       end(true);
     } catch {
+      // Restore the unsaved patch (preserving any newer edits) so the next flush retries it.
+      pending.current.set(id, { ...patch, ...pending.current.get(id) });
       end(false);
     }
   };
 
   const flushAll = async () => {
+    failed.current = false;
     await Promise.all([...pending.current.keys()].map((id) => flushItem(id)));
     return !failed.current;
   };

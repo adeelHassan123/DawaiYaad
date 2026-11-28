@@ -55,8 +55,18 @@ export async function startReminders(
     })),
   );
   if (rows.length > 0) {
-    const { error } = await supabase.from('alarms').insert(rows);
-    if (error) throw error;
+    const itemIds = [...new Set(rows.map((r) => r.item_id))];
+    const { data: existing, error: existingError } = await supabase
+      .from('alarms')
+      .select('item_id, time_of_day')
+      .in('item_id', itemIds);
+    if (existingError) throw existingError;
+    const seen = new Set((existing ?? []).map((e) => `${e.item_id}|${e.time_of_day}`));
+    const missing = rows.filter((r) => !seen.has(`${r.item_id}|${r.time_of_day}`));
+    if (missing.length > 0) {
+      const { error } = await supabase.from('alarms').insert(missing);
+      if (error) throw error;
+    }
   }
   const { error: statusError } = await supabase
     .from('prescriptions')

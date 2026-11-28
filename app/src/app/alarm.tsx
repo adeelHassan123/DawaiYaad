@@ -5,6 +5,7 @@ import { Alert, Pressable, ScrollView, StyleSheet, Vibration, View } from 'react
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Text, UrduText } from '@/components';
+import { setAlarmScreenOpen } from '@/hooks/useAlarms';
 import { useNow } from '@/hooks/useNow';
 import { alarmActions, dayPartFor, spokenLines } from '@/i18n/strings';
 import { clipFor, rawResourceUri } from '@/lib/alarmClips';
@@ -94,15 +95,47 @@ function ActionButton({ en, ur, onPress, disabled }: { en: string; ur: string; o
 
 export default function AlarmScreen() {
   const params = useLocalSearchParams<{ payload?: string; notificationId?: string; mode?: string }>();
-  const [payload] = useState(() => parsePayload(params.payload));
-  const [phase, setPhase] = useState<Phase>(params.mode === 'turnoff' ? 'reason' : 'ringing');
+  return (
+    <AlarmScreenBody
+      key={`${params.notificationId ?? 'preview'}:${params.mode ?? 'ring'}`}
+      rawPayload={params.payload}
+      notificationId={params.notificationId}
+      mode={params.mode}
+    />
+  );
+}
+
+function AlarmScreenBody({
+  rawPayload,
+  notificationId,
+  mode,
+}: {
+  rawPayload?: string;
+  notificationId?: string;
+  mode?: string;
+}) {
+  const [payload] = useState(() => parsePayload(rawPayload));
+  const [phase, setPhase] = useState<Phase>(mode === 'turnoff' ? 'reason' : 'ringing');
   const [busy, setBusy] = useState(false);
   const [confirmation, setConfirmation] = useState('');
   const now = useNow(1000);
   const clip = clipFor(payload.dayPart);
-  const notificationId = params.notificationId;
 
-  const stopSound = useAlarmSound(phase === 'ringing' && !notificationId, clip);
+  useEffect(() => {
+    setAlarmScreenOpen(true);
+    return () => setAlarmScreenOpen(false);
+  }, []);
+
+  // Once the alarm screen is open, silence the notification channel sound whenever we can play
+  // the Urdu clip directly (so it never doubles up and still plays even in Silent mode), or
+  // when the user chose "Turn off" from the notification.
+  useEffect(() => {
+    if (notificationId && (clip || mode === 'turnoff')) {
+      void stopRinging(notificationId);
+    }
+  }, [notificationId, clip, mode]);
+
+  const stopSound = useAlarmSound(phase === 'ringing', clip || !notificationId ? clip : null);
   const line = spokenLines[payload.dayPart];
 
   const finish = async (message: string) => {
@@ -207,7 +240,7 @@ export default function AlarmScreen() {
                 </Pressable>
               ))}
             </View>
-            {params.mode !== 'turnoff' ? (
+            {mode !== 'turnoff' ? (
               <Pressable onPress={() => setPhase('ringing')} accessibilityRole="button" style={styles.link}>
                 <Text variant="bodyStrong" color={shared.white}>
                   Go back

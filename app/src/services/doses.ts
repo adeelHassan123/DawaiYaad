@@ -74,10 +74,15 @@ export async function loadActiveSchedules(): Promise<ActiveSchedule[]> {
   }));
 }
 
-// alarms rows store only a time, so match an item's alarms (in time order) to its dose slots.
+// Alarms rows store only a time; treat 00:00-03:59 as late night so post-midnight doses stay 'night'.
+function wakingMinutes(timeOfDay: string): number {
+  const mins = parseClock(timeOfDay);
+  return mins < 4 * 60 ? mins + 24 * 60 : mins;
+}
+
 function slotsForAlarms(item: PrescriptionItem, alarms: Alarm[]): Map<string, DoseSlot> {
   const slots = SLOTS.filter((s) => Number(item[s]) > 0);
-  const sorted = [...alarms].sort((a, b) => a.time_of_day.localeCompare(b.time_of_day));
+  const sorted = [...alarms].sort((a, b) => wakingMinutes(a.time_of_day) - wakingMinutes(b.time_of_day));
   const map = new Map<string, DoseSlot>();
   sorted.forEach((alarm, index) => map.set(alarm.id, slots[index] ?? slots[slots.length - 1] ?? 'morning'));
   return map;

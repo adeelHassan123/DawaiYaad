@@ -19,6 +19,7 @@ export function ensureNotifications(): Promise<boolean> {
       });
       return true;
     } catch {
+      channelReady = null;
       return false;
     }
   })();

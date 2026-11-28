@@ -13,7 +13,10 @@ import {
   type AlarmPayload,
 } from '@/services/alarms';
 
-let lastOpened: string | null = null;
+const OPEN_DEDUPE_MS = 2500;
+let lastOpenedKey: string | null = null;
+let lastOpenedAt = 0;
+let alarmScreenOpen = false;
 let initialCheck: Promise<boolean> = Promise.resolve(false);
 
 // Resolves once the launch-time check for a ringing alarm is done; true if it opened the alarm.
@@ -21,14 +24,26 @@ export function initialAlarmCheck(): Promise<boolean> {
   return initialCheck;
 }
 
+export function setAlarmScreenOpen(open: boolean) {
+  alarmScreenOpen = open;
+  if (!open) {
+    lastOpenedKey = null;
+    lastOpenedAt = 0;
+  }
+}
+
 export function openAlarmScreen(notificationId: string, payload: AlarmPayload, turnOff = false) {
   const key = `${notificationId}:${turnOff}`;
-  if (lastOpened === key) return;
-  lastOpened = key;
-  router.push({
-    pathname: '/alarm',
+  const now = Date.now();
+  if (lastOpenedKey === key && now - lastOpenedAt < OPEN_DEDUPE_MS) return;
+  lastOpenedKey = key;
+  lastOpenedAt = now;
+  const target = {
+    pathname: '/alarm' as const,
     params: { payload: JSON.stringify(payload), notificationId, mode: turnOff ? 'turnoff' : 'ring' },
-  });
+  };
+  if (alarmScreenOpen) router.replace(target);
+  else router.push(target);
 }
 
 // Keeps the rolling 7-day window of alarms filled and records missed doses.

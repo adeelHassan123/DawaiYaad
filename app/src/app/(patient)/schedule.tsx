@@ -137,6 +137,7 @@ export default function ScheduleScreen() {
       showToast('Reminders are on', 'Your first alarm is set. Keep the phone charged.');
     } catch (error) {
       if (error instanceof ExactAlarmsDisabledError) {
+        refresh();
         router.push('/alarm-setup');
         return;
       }

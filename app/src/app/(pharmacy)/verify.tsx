@@ -76,7 +76,7 @@ export default function VerifyScreen() {
       </Screen>
     );
   }
-  return <VerifyForm data={query.data} />;
+  return <VerifyForm key={query.dataUpdatedAt} data={query.data} />;
 }
 
 function VerifyForm({ data }: { data: VerifyData }) {

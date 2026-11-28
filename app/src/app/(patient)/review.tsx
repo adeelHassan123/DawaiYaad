@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { router, useLocalSearchParams } from 'expo-router';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Image, Pressable, StyleSheet, View } from 'react-native';
 
 import {
@@ -139,9 +139,16 @@ function ReviewEditor({ prescription, initialError, onReload }: ReviewEditorProp
     setDoctorName(text);
     if (doctorTimer.current) clearTimeout(doctorTimer.current);
     doctorTimer.current = setTimeout(() => {
+      doctorTimer.current = null;
       void updateDoctorName(prescription.id, text).catch(() => undefined);
     }, 700);
   };
+
+  useEffect(() => {
+    return () => {
+      if (doctorTimer.current) clearTimeout(doctorTimer.current);
+    };
+  }, []);
 
   const retryReading = async () => {
     setBusy('reading');
@@ -187,6 +194,11 @@ function ReviewEditor({ prescription, initialError, onReload }: ReviewEditorProp
 
   const leaveTo = async (pathname: '/choose-pharmacies' | '/schedule') => {
     setLeaving(true);
+    if (doctorTimer.current) {
+      clearTimeout(doctorTimer.current);
+      doctorTimer.current = null;
+      await updateDoctorName(prescription.id, doctorName).catch(() => undefined);
+    }
     const saved = await editor.flushAll();
     setLeaving(false);
     if (!saved) {
@@ -194,6 +206,7 @@ function ReviewEditor({ prescription, initialError, onReload }: ReviewEditorProp
       return;
     }
     void queryClient.invalidateQueries({ queryKey: ['prescriptions'] });
+    void queryClient.invalidateQueries({ queryKey: ['prescription', prescription.id] });
     router.push({ pathname, params: { id: prescription.id } });
   };
 
